@@ -131,6 +131,23 @@ function findBars(P, L, r, c) {
   });
 }
 
+// Is there an underscore in the bar text? Look for a few neighbouring columns whose white ink
+// sits only at the bottom of the text line (OCR often drops "T_" from small screenshots).
+function hasUnderscore(P, b) {
+  const { at } = P, white = (x, y) => { const p = at(x, y); return Math.min(p[0], p[1], p[2]) > 70; };
+  const x0 = b.x0 + 4, x1 = b.x1 - 4, y0 = b.y0 + 2, y1 = b.y1 - 2;
+  let top = 1e9, bot = -1;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) if (white(x, y)) { top = Math.min(top, y); bot = Math.max(bot, y); }
+  if (bot - top < 4) return false;
+  const low = bot - (bot - top) * 0.25;
+  let run = 0;
+  for (let x = x0; x <= x1; x++) {
+    let first = -1; for (let y = y0; y <= y1; y++) if (white(x, y)) { first = y; break; }
+    if (first >= 0 && first >= low) { if (++run >= 3) return true; } else run = 0;
+  }
+  return false;
+}
+
 // crop a region to a clean black-on-white canvas, scaled up for OCR.
 // Works for any colours: background = the most common colour in the region,
 // ink = distance from that background (white text on blue, dark text on white or grey).
@@ -248,6 +265,7 @@ export async function recognizeCalendar(imageBlob, onProgress = () => {}) {
       b.codeBox = o => crop(P, b.x0 + 2, b.y0, b.x1 - 2, b.y1 + 1, o);
       b.detailBox = o => crop(P, b.x0 + 3, b.y1 + 2, b.x1 - 3, dy1, o);
       b.codeReads = []; b.detailReads = [];
+      if (b.kind === 'blue') b.underscore = hasUnderscore(P, b);
       bars.push(b);
     }
     const codeBars = bars.filter(b => b.kind !== 'light');       // a sky-blue bar is always LO: no need to read it
@@ -351,6 +369,8 @@ export function cellsToLines(res, year, month) {
         it.type = 'CODE';
         const sc = snapCode(b.code || '');
         it.code = sc.code;
+        if (b.underscore && ['DO', 'STBY', 'NDUTY', 'RSV', 'TRN', 'EDU'].includes(sc.code)) it.code = `T_${sc.code}`;
+        if (b.kind === 'olive' && !sc.sure) it.code = 'ATDO';          // the olive bar is the portal's ATDO colour (still flagged)
         if (!sc.sure) it.flags.push(sc.code ? '코드 확인' : '코드 못 읽음');
       }
       items.push(it);
