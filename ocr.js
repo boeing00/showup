@@ -301,24 +301,26 @@ export async function recognizeCalendar(imageBlob, onProgress = () => {}) {
 // duty codes seen on the portal; OCR text is snapped to the nearest one when it is close
 const KNOWN_CODES = ['T_DO', 'T_STBY', 'T_NDUTY', 'ATDO', 'STBY', 'DO', 'LO', 'ALV', 'ALM', 'AL', 'RESERVE', 'RSV', 'T_RSV', 'OFF', 'VAC', 'T_TRN', 'TRN', 'SIM', 'T_EDU', 'EDU', 'MED', 'SICK'];
 const LOOKS = { '1': 'TIL', '7': 'TZ', '0': 'ODQ', '2': 'Z', '5': 'S', '8': 'B', '6': 'G' };
-function codeDistance(a, b) {                       // edit distance, cheap for look-alike characters
+function codeDistance(a, b, full = 1) {             // edit distance, cheap for look-alike characters
   const m = a.length, n = b.length, D = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
-  const ins = ch => ch === '_' ? 0.4 : 1;
+  const ins = ch => ch === '_' ? 0.4 : full;
   for (let i = 1; i <= m; i++) D[i][0] = D[i - 1][0] + ins(a[i - 1]);
   for (let j = 1; j <= n; j++) D[0][j] = D[0][j - 1] + ins(b[j - 1]);
   for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
     const x = a[i - 1], y = b[j - 1];
-    const sub = x === y ? 0 : ((LOOKS[x] || '').includes(y) || (LOOKS[y] || '').includes(x)) ? 0.3 : 1;
+    const sub = x === y ? 0 : ((LOOKS[x] || '').includes(y) || (LOOKS[y] || '').includes(x)) ? 0.3 : full;
     D[i][j] = Math.min(D[i - 1][j - 1] + sub, D[i - 1][j] + ins(x), D[i][j - 1] + ins(y));
   }
   return D[m][n];
 }
+// The schedule's own code is kept. It is only rewritten when the difference is purely
+// look-alike characters or underscores (T_DO read as "1_D0"); anything else stays as read and is flagged.
 function snapCode(raw) {
   if (!raw) return { code: '', sure: false };
-  let best = null, bd = 9;
-  for (const k of KNOWN_CODES) { const d = codeDistance(raw, k); if (d < bd) { bd = d; best = k; } }
-  if (bd === 0) return { code: best, sure: true };
-  if (bd <= 1.5) return { code: best, sure: bd <= 1, fixed: true };
+  if (KNOWN_CODES.includes(raw)) return { code: raw, sure: true };
+  let best = null, bd = 99;
+  for (const k of KNOWN_CODES) { const d = codeDistance(raw, k, 10); if (d < bd) { bd = d; best = k; } }
+  if (bd <= 1.5) return { code: best, sure: bd <= 1 };
   return { code: raw, sure: false };
 }
 // flight number: two-letter airline + digits (+ suffix letter). O/D/Q after the airline are zeros.

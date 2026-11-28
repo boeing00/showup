@@ -465,7 +465,7 @@ function buildRows(M) {
   for (let dn = 1; dn <= nd; dn++) {
     const key = `${year}-${p2(month)}-${p2(dn)}`, evs = M.days[key] || [], kinds = evs.map(e => e[0]);
     const fl = evs.filter(e => e[0] === 'FLY').map(e => e[1]);
-    const cat = fl.some(f => !f.dh) ? 'FLY' : fl.length ? 'DH' : kinds.includes('DUTY') ? 'STBY' : kinds.includes('RES') ? 'RES'
+    const cat = fl.some(f => !f.dh) ? 'FLY' : fl.length ? 'DH' : evs.some(e => e[0] === 'DUTY' && /STBY/.test(e[1][0])) ? 'STBY' : kinds.includes('DUTY') ? 'ETC' : kinds.includes('RES') ? 'RES'
       : (evs.length && kinds.every(k => k === 'OFF')) ? 'OFF' : (evs.length && kinds.every(k => k === 'LV')) ? 'LV'
       : kinds.includes('ARR') ? 'FLY' : kinds.includes('LO') ? 'LO' : 'ETC';
     cnt[cat]++;
@@ -513,17 +513,19 @@ function renderSheet(M) {
   const rstats = [...M.header.stats.matchAll(/([A-Z]+)\s+([\d:]+)/g)].map(m => `${m[1]} ${m[2]}`).join(' · ');
   const label = { FLY:'비행', DH:'편승', LO:'체류', STBY:'STBY', RES:'RESERVE', OFF:'OFF', LV:'휴가', ETC:'—' };
   // codes the app has no category for are shown exactly as they appear in the schedule
-  const codeLabel = R => [...new Set(R.subs.flatMap(S => (S.items || []).filter(i => i.code).map(i => i.code)))].map(esc).join('<br>') || label[R.cat];
+  const codeLabel = R => [...new Set(R.subs.flatMap(S => (S.items || []).map(i => i.code || (i.t === 'LO' ? 'LO' : null)).filter(Boolean)))].map(esc).join('<br>') || label[R.cat];
   const crewHtml = f => `<div class="crew">${[...f.crew]
       .sort((a, b) => ((a[2][0] !== 'P') - (b[2][0] !== 'P')) || a[2].localeCompare(b[2]))
       .map(c => `<span class="cm${c[3] === me ? ' me' : ''}"><b>${esc(c[2] || c[0])}</b>${esc(c[4])}</span>`).join('')}</div>`;
   const item = it => {
+    if (M.fromPhoto && ['RES','OFF','LV'].includes(it.t)) return `<div class="line"><b>${esc(it.code)}</b></div>`;   // as written
     switch (it.t) {
       case 'ARR': return `<div class="line"><span class="flt">${esc(it.f.no)}</span><span class="rt">${it.f.dep} → ${it.f.arr}</span>`
         + `<span class="tm">도착</span><span class="sm">(전일 ${HM(it.f.std)} 출발${it.blk != null ? `, Block ${dur(it.blk)}` : ''})</span></div>`;
-      case 'LO': return `<div class="line"><b>${esc(it.ap)}</b> 체류 (Layover)`
+      case 'LO': return `<div class="line">${M.fromPhoto ? `<b>LO ${esc(it.ap)}</b>` : `<b>${esc(it.ap)}</b> 체류 (Layover)`}`
         + (it.extra ? ` <span class="sm">· 체류 ${it.extra.stay} (Show Up까지 ${it.extra.toSu})</span>` : '') + '</div>';
-      case 'DUTY': return `<div class="line"><b>스탠바이</b> ${it.ap} ${it.from} – ${it.to} <span class="sm">(${esc(it.code)})</span></div>`;
+      case 'DUTY': return M.fromPhoto || !/STBY/.test(it.code) ? `<div class="line"><b>${esc(it.code)}</b> ${it.ap} ${it.from} – ${it.to}</div>`
+        : `<div class="line"><b>스탠바이</b> ${it.ap} ${it.from} – ${it.to} <span class="sm">(${esc(it.code)})</span></div>`;
       case 'RES': return `<div class="line"><b>리저브</b> <span class="sm">(${esc(it.code)})</span></div>`;
       case 'OFF': return `<div class="line"><b>OFF</b> <span class="sm">(${esc(it.code)})</span></div>`;
       case 'LV': return `<div class="line"><b>휴가</b> <span class="sm">(${esc(it.code)})</span></div>`;
@@ -541,7 +543,7 @@ function renderSheet(M) {
     return subs.map((S, i) => {
       const cls = [R.cat, wk, S.su ? 'has-su' : '', i < subs.length - 1 ? 'mid' : ''].join(' ');
       const head = i ? '' : `<td class="d" rowspan="${subs.length}">${p2(month)}/${p2(R.dn)}<span class="w">${DOW[R.wd]}</span></td>`
-        + `<td class="k" rowspan="${subs.length}"><span class="b b-${R.cat}">${R.cat === 'ETC' || (M.fromPhoto && ['OFF','LV','STBY','RES'].includes(R.cat)) ? codeLabel(R) : label[R.cat]}</span></td>`;
+        + `<td class="k" rowspan="${subs.length}"><span class="b b-${R.cat}">${R.cat === 'ETC' || (M.fromPhoto && ['OFF','LV','STBY','RES','LO'].includes(R.cat)) ? codeLabel(R) : label[R.cat]}</span></td>`;
       return `<tr class="${cls}">${head}`
         + `<td class="su">${S.su}${S.suNote ? `<span class="s">${S.suNote}</span>` : ''}</td>`
         + `<td class="std">${S.std || ''}</td>`
@@ -579,9 +581,10 @@ function summaryText(M) {
         parts.push(`${S.f.no} ${S.f.dep}→${S.f.arr}${S.su ? ` SHOW UP ${S.su}${dayDiff(S.f.std, S.f.showup) ? '(전날)' : ''} /` : ''} STD ${S.std}`
           + (S.sta ? ` / STA ${S.sta}${dd ? `(${dd > 0 ? '+' : ''}${dd})` : ''}` : '') + (S.duty ? ` [${S.duty}]` : ''));
       } else for (const it of S.items) {
+        if (M.fromPhoto && it.t !== 'ARR') { parts.push(it.t === 'LO' ? `LO ${it.ap}` : it.t === 'DUTY' ? `${it.code} ${it.from}-${it.to}` : it.code); continue; }
         if (it.t === 'ARR') parts.push(`${it.f.no} ${it.f.arr} 도착 ${HM(it.f.sta)}`);
         else if (it.t === 'LO') parts.push(`${it.ap} 체류`);
-        else if (it.t === 'DUTY') parts.push(`스탠바이 ${it.from}-${it.to}`);
+        else if (it.t === 'DUTY') parts.push(`${/STBY/.test(it.code) ? '스탠바이' : it.code} ${it.from}-${it.to}`);
         else if (it.t === 'RES') parts.push('리저브');
         else if (it.t === 'OFF') parts.push('OFF');
         else if (it.t === 'LV') parts.push(`휴가(${it.code})`);
