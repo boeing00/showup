@@ -511,7 +511,9 @@ function renderSheet(M) {
   const tp = M.header.title.split('|').map(s => s.trim()).filter(Boolean);
   const name = tp[0] || '', meta = tp.slice(1).join(' · ');
   const rstats = [...M.header.stats.matchAll(/([A-Z]+)\s+([\d:]+)/g)].map(m => `${m[1]} ${m[2]}`).join(' · ');
-  const label = { FLY:'비행', DH:'편승', LO:'체류', STBY:'STBY', RES:'RESERVE', OFF:'OFF', LV:'휴가', ETC:'기타' };
+  const label = { FLY:'비행', DH:'편승', LO:'체류', STBY:'STBY', RES:'RESERVE', OFF:'OFF', LV:'휴가', ETC:'—' };
+  // codes the app has no category for are shown exactly as they appear in the schedule
+  const codeLabel = R => [...new Set(R.subs.flatMap(S => (S.items || []).filter(i => i.t === 'OTHER').map(i => i.code)))].map(esc).join('<br>') || label.ETC;
   const crewHtml = f => `<div class="crew">${[...f.crew]
       .sort((a, b) => ((a[2][0] !== 'P') - (b[2][0] !== 'P')) || a[2].localeCompare(b[2]))
       .map(c => `<span class="cm${c[3] === me ? ' me' : ''}"><b>${esc(c[2] || c[0])}</b>${esc(c[4])}</span>`).join('')}</div>`;
@@ -539,7 +541,7 @@ function renderSheet(M) {
     return subs.map((S, i) => {
       const cls = [R.cat, wk, S.su ? 'has-su' : '', i < subs.length - 1 ? 'mid' : ''].join(' ');
       const head = i ? '' : `<td class="d" rowspan="${subs.length}">${p2(month)}/${p2(R.dn)}<span class="w">${DOW[R.wd]}</span></td>`
-        + `<td class="k" rowspan="${subs.length}"><span class="b b-${R.cat}">${label[R.cat]}</span></td>`;
+        + `<td class="k" rowspan="${subs.length}"><span class="b b-${R.cat}">${R.cat === 'ETC' ? codeLabel(R) : label[R.cat]}</span></td>`;
       return `<tr class="${cls}">${head}`
         + `<td class="su">${S.su}${S.suNote ? `<span class="s">${S.suNote}</span>` : ''}</td>`
         + `<td class="std">${S.std || ''}</td>`
