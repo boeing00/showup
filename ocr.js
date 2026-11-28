@@ -300,7 +300,7 @@ export async function recognizeCalendar(imageBlob, onProgress = () => {}) {
 // ---------------------------------------------------------------- correction rules
 // duty codes seen on the portal; OCR text is snapped to the nearest one when it is close
 const KNOWN_CODES = ['T_DO', 'T_STBY', 'T_NDUTY', 'ATDO', 'STBY', 'DO', 'LO', 'ALV', 'ALM', 'AL', 'RESERVE', 'RSV', 'T_RSV', 'OFF', 'VAC', 'T_TRN', 'TRN', 'SIM', 'T_EDU', 'EDU', 'MED', 'SICK'];
-const LOOKS = { '1': 'TIL', '7': 'TZ', '0': 'ODQ', '2': 'Z', '5': 'S', '8': 'B', '6': 'G' };
+const LOOKS = { '1': 'TIL', '7': 'TZ', '0': 'ODQ', '2': 'Z', '5': 'S', '8': 'B', '6': 'G', 'R': 'B' };
 function codeDistance(a, b, full = 1) {             // edit distance, cheap for look-alike characters
   const m = a.length, n = b.length, D = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
   const ins = ch => ch === '_' ? 0.4 : full;
