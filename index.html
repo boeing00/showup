@@ -58,6 +58,8 @@ body.has-bar .app { padding-bottom:110px; }
 .rv-row .rv-sub { grid-column:2; display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; }
 .rv-row .rv-su { color:#8a4b00; font-weight:700; }
 .rv-row .rv-why { color:#a12622; }
+.rv-row .rv-note { color:#5a6478; }
+.rv-row .rv-note:empty { display:none; }
 .rv-row label.ship:has(input:checked) { background:#a80000; color:#fff; font-size:14px; font-weight:900; }
 .rv-row .rv-su.ship { color:#a80000; font-size:15px; font-weight:900; }
 .rv-row.warn { background:#fff6f5; }
@@ -590,7 +592,7 @@ function summaryText(M) {
     out.push(`${d} ${parts.join(' · ') || '-'}`);
   }
   const r = m => `-${Math.floor(m/60)}:${p2(m%60)}`, c = M.cfg;
-  out.push('', `* Show Up (FOM 2.2.9.2, 듀티 첫 구간): 국제선 ICN ${r(c.intlICN)}, 그 외 ${r(c.intlOther)} / 국내선 GMP ${r(c.domGMP)}, ICN ${r(c.domICN)}, 지방 ${r(c.domStn)} (현지시각)`);
+  out.push('', `* Show Up (${M.fromPhoto ? `객실 기준(설정값), Ship Side 선택한 편 ${r(c.ship)}` : 'FOM 2.2.9.2'}, 듀티 첫 구간): 국제선 ICN ${r(c.intlICN)}, 그 외 ${r(c.intlOther)} / 국내선 GMP ${r(c.domGMP)}, ICN ${r(c.domICN)}, 지방 ${r(c.domStn)} (현지시각)`);
   return out.join('\n');
 }
 
@@ -725,9 +727,38 @@ function itemsFromLines(lines, issues = [], keep = []) {
     if (!day || !l.trim()) continue;
     const why = issues.filter(x => x.day === day && x.line === l).map(x => x.why).join(', ');
     const old = keep.find(k => k.day === day && k.text === l);
-    items.push({ day, text: l, why, ok: old ? old.ok : false, ship: old ? old.ship : false });
+    const no = depFlight(l);
+    const ship = !!no && keep.some(k => k.ship && k.day === day && depFlight(k.text) === no);
+    items.push({ day, text: l, why, ok: old ? old.ok : false, ship });
   }
   return items;
+}
+// Ship Side / confirmation marks are kept on this device, per month.
+const MARKS_KEY = 'showup-marks-v1';
+const readMarks = () => { try { return JSON.parse(localStorage.getItem(MARKS_KEY) || '{}'); } catch { return {}; } };
+const writeMarks = m => { try { localStorage.setItem(MARKS_KEY, JSON.stringify(m)); } catch {} };
+const ymKey = () => `${photo.year}-${p2(photo.month)}`;
+function saveMarks() {
+  const all = readMarks();
+  all[ymKey()] = { file: photo.fp,
+    ship: photo.items.filter(i => i.ship && depFlight(i.text)).map(i => `${i.day}|${depFlight(i.text)}`),
+    ok: photo.items.filter(i => i.ok).map(i => `${i.day}|${i.text}`) };
+  writeMarks(all);
+}
+function restoreMarks() {                          // returns how many marks came back
+  const m = readMarks()[ymKey()]; if (!m) return 0;
+  let n = 0;
+  for (const it of photo.items) {
+    const no = depFlight(it.text);
+    if (no && !it.ship && m.ship?.includes(`${it.day}|${no}`)) { it.ship = true; n++; }
+    if (m.file === photo.fp && !it.ok && m.ok?.includes(`${it.day}|${it.text}`)) { it.ok = true; n++; }   // same file only
+  }
+  return n;
+}
+function clearMarks() { if (!photo) return; const all = readMarks(); delete all[ymKey()]; writeMarks(all); }
+async function fingerprint(blob) {
+  try { const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()); return [...new Uint8Array(h)].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join(''); }
+  catch { return `size-${blob.size}`; }
 }
 function itemsBody() {
   const out = []; let day = 0;
@@ -748,6 +779,7 @@ function syncPhoto({ raw = true } = {}) {
   src.ship = new Set(photo.items.filter(i => i.ship && depFlight(i.text)).map(i => `${i.day}|${depFlight(i.text)}`));
   src.status = photoStatus();
   if (raw) $('rvText').value = body;
+  saveMarks();
   const n = photo.items.length, ok = photo.items.filter(i => i.ok).length;
   const pr = $('rvProgress'); pr.textContent = ok === n ? `✓ 전체 ${n}건 확인 완료` : `확인 ${ok} / ${n}건 · 자동 점검에서 걸린 항목 ${photo.items.filter(i => i.why && !i.ok).length}건`;
   pr.classList.toggle('done', ok === n);
@@ -764,7 +796,7 @@ function renderList() {
       <input class="rv-t" value="${esc(it.text)}" spellcheck="false" autocapitalize="characters" aria-label="${photo.month}/${it.day} 일정">
       <span class="rv-ctl">${canShip ? `<label class="ship" hidden><input type="checkbox" class="rv-ship"${it.ship ? ' checked' : ''}>Ship Side</label>` : ''}
         <label class="ok"><input type="checkbox" class="rv-ok"${it.ok ? ' checked' : ''}>확인</label></span>
-      <div class="rv-sub"><span class="rv-su"></span>${it.why ? `<span class="rv-why">⚠ ${esc(it.why)}</span>` : ''}</div>
+      <div class="rv-sub"><span class="rv-su"></span><span class="rv-note"></span>${it.why ? `<span class="rv-why">⚠ ${esc(it.why)}</span>` : ''}</div>
     </div>`;
   }).join('');
 }
@@ -772,11 +804,16 @@ function updateListShowups() {
   if (!photo || !model) return;
   for (const row of $('rvList').children) {
     const it = photo.items[+row.dataset.i]; const no = it && depFlight(it.text); const el = row.querySelector('.rv-su');
-    const shipLbl = row.querySelector('label.ship');
+    const shipLbl = row.querySelector('label.ship'), note = row.querySelector('.rv-note');
+    note.textContent = '';
     if (!no) { el.textContent = ''; continue; }
     const f = model.flights.find(f => f.no === no && new Date(f.std).getUTCDate() === it.day);
     if (shipLbl) shipLbl.hidden = !(f?.showup != null || it.ship);     // Ship Side only where a Show Up exists
     el.classList.toggle('ship', !!(f?.ship && f.showup != null));
+    if (f?.showup != null) {
+      const d = model.cfg.ship - showupRule(f, model.cfg).min;   // > 0: Ship Side reports earlier than normal
+      if (d >= 0) note.textContent = d ? `ⓘ 이 편은 Ship Side가 기본보다 ${d}분 이릅니다` : 'ⓘ 이 편은 Ship Side와 기본 시각이 같습니다';
+    }
     el.textContent = f?.showup != null
       ? `${f.ship ? 'SHIP SIDE · ' : ''}Show Up ${HM(f.showup)}${dayDiff(f.std, f.showup) ? ` (${MD(f.showup)} 전날)` : ''} · STD ${ruleTxt(f.rule.min)}`
       : (f ? '같은 듀티 후속 구간 (Show Up 없음)' : '');
@@ -808,7 +845,15 @@ function showIssues(issues) {
 }
 function rebuildFromPhoto() {
   const { lines, issues } = cellsToLinesRef(photo.res, photo.year, photo.month);
+  const shipped = new Map();                       // line text -> occurrence numbers that had Ship Side
+  const nth = () => { const c = new Map(); return t => { const k = c.get(t) || 0; c.set(t, k + 1); return k; }; };
+  const before = nth();
+  for (const it of photo.items || []) { const k = before(it.text); if (it.ship) shipped.set(it.text, [...(shipped.get(it.text) || []), k]); }
   photo.items = itemsFromLines(lines, issues);
+  const after = nth();
+  for (const it of photo.items) { const k = after(it.text); if (shipped.get(it.text)?.includes(k)) it.ship = true; }
+  const restored = restoreMarks();
+  if (restored) toast(`저장해 둔 선택 ${restored}건을 불러왔습니다`);
   showIssues(issues);
   sources = [{ name: photo.name, kind: 'fridge', photo: true, lines: [] }];   // cabin schedule replaces any roster
   showChips();
@@ -826,8 +871,9 @@ async function recognizePhotos(blobs, name) {
     const res = await ocr.recognizeCalendar(blobs[0], t => msg(`사진 인식 중 · ${t}`, 'info'));
     const now = new Date();
     const year = res.year || now.getFullYear(), month = (res.month >= 1 && res.month <= 12) ? res.month : now.getMonth() + 1;
+    const fp = await fingerprint(blobs[0]);
     hideReview();
-    photo = { res, year, month, name, url: URL.createObjectURL(blobs[0]) };
+    photo = { res, year, month, name, fp, url: URL.createObjectURL(blobs[0]) };
     $('rvImg').src = photo.url; $('rvLink').href = photo.url;
     $('rvYear').value = year; $('rvMonth').value = month;
     $('review').hidden = false;
@@ -923,6 +969,7 @@ $('bImg').onclick = e => busy(e.currentTarget, async () => shareFile(await pngBl
   a.textContent = addr; a.href = 'mailto:' + addr + '?subject=' + encodeURIComponent('[Show Up 스케줄] 문의');
 }
 $('bReset').onclick = () => {
+  clearMarks();                                    // reset also forgets this month's saved marks
   sources = []; model = null; hideReview();
   $('filePilot').value = ''; $('fileCabin').value = ''; $('files').innerHTML = ''; $('sheet').innerHTML = '';
   $('stage').classList.remove('on'); $('stage').style.height = ''; $('bar').classList.remove('on'); document.body.classList.remove('has-bar');
