@@ -42,22 +42,24 @@ body.has-bar .app { padding-bottom:110px; }
 .review .rv-progress { font-size:13px; font-weight:700; color:#8a4b00; }
 .review .rv-progress.done { color:#2e7d32; }
 .review .rv-list { max-height:520px; overflow:auto; border:1px solid #dde3ee; border-radius:8px; }
-.rv-row { display:grid; grid-template-columns:44px minmax(0,1fr) auto; gap:2px 8px; align-items:center; padding:6px 8px;
+.rv-row { display:grid; grid-template-columns:44px minmax(0,1fr); gap:4px 8px; align-items:center; padding:6px 8px;
   border-bottom:1px solid #eef1f6; font-size:13px; }
 .rv-row.newday { border-top:2px solid #dde3ee; }
 .rv-row .rv-d { font-weight:800; color:var(--navy); font-size:12px; line-height:1.1; }
 .rv-row .rv-d small { font-weight:400; color:var(--mute); }
 .rv-row .rv-t { width:100%; font:13px/1.3 ui-monospace,Consolas,monospace; border:1px solid #cfd6e4; border-radius:5px; padding:5px 6px; }
-.rv-row .rv-ctl { display:flex; gap:6px; align-items:center; white-space:nowrap; }
+.rv-row .rv-ctl { grid-column:2; display:flex; gap:6px; align-items:center; white-space:nowrap; }
 .rv-row label { display:inline-flex; align-items:center; gap:3px; padding:4px 7px; border-radius:6px; background:#eef1f6;
   font-size:12px; font-weight:700; color:var(--ink); cursor:pointer; user-select:none; }
 .rv-row label input { width:16px; height:16px; margin:0; }
 .rv-row label.ship { background:#e8f0fd; color:var(--navy); }
 .rv-row label[hidden] { display:none; }
 .rv-row label.ok { background:#eaf5e9; color:#2e7d32; }
-.rv-row .rv-sub { grid-column:2 / 4; display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; }
+.rv-row .rv-sub { grid-column:2; display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; }
 .rv-row .rv-su { color:#8a4b00; font-weight:700; }
 .rv-row .rv-why { color:#a12622; }
+.rv-row label.ship:has(input:checked) { background:#a80000; color:#fff; font-size:14px; font-weight:900; }
+.rv-row .rv-su.ship { display:inline-block; background:#a80000; color:#fff; font-size:16px; font-weight:900; border-radius:6px; padding:3px 10px; }
 .rv-row.warn { background:#fff6f5; }
 .rv-row.ok { background:#f3faf2; }
 .rv-row.ok .rv-why { color:#7a8496; text-decoration:line-through; }
@@ -156,6 +158,10 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 .sheet tr.has-su td.su { background:#fff3d6; }
 .sheet td.su .s, .sheet td.sta .s { display:block; font-size:6.5pt; font-weight:600; color:#a0712b; }
 .sheet td.sta .s { color:#7a8496; }
+.sheet tbody tr td.su.ship { background:#a80000; color:#fff; font-size:14pt; font-weight:900; line-height:1.15; padding:3px 4px 7px; }
+.sheet tbody tr td.su.ship .tag { display:block; font-size:7.5pt; font-weight:900; letter-spacing:.3px; color:#ffe14d; }
+.sheet tbody tr td.su.ship .s { color:#fff; font-size:7pt; }
+.sheet .shiptag { display:inline-block; background:#a80000; color:#fff; font-weight:900; font-size:8.5pt; border-radius:4px; padding:0 6px; margin-right:8px; }
 .sheet td.std { width:46px; text-align:center; font-weight:700; font-size:10pt; color:#0b3d91; white-space:nowrap; }
 .sheet tr.has-su td.std { background:#eef3fc; }
 .sheet td.sta { width:54px; text-align:center; font-weight:700; font-size:10pt; color:#37474f; white-space:nowrap; line-height:1.15; }
@@ -479,7 +485,7 @@ function buildRows(M) {
         const S = { kind:'FLY', f:p, blk: blockMs(p), su:'', suNote:'', std: HM(p.std), sta:'', staNote:'', duty: p.myDuty,
           showCrew: !p.dh && p.crew.length > 0 && crewKey !== prevCrew };
         if (!p.dh) prevCrew = crewKey;
-        if (p.showup != null) { S.su = HM(p.showup); S.suNote = `${p.ship ? 'Ship Side' : 'STD'} ${ruleTxt(p.rule.min)}`; const sd = dayDiff(p.std, p.showup); if (sd) S.suNote = `${MD(p.showup)} 전날 · ${S.suNote}`; }
+        if (p.showup != null) { S.su = HM(p.showup); S.ship = p.ship; S.suNote = `STD ${ruleTxt(p.rule.min)}`; const sd = dayDiff(p.std, p.showup); if (sd) S.suNote = `${MD(p.showup)} 전날 · ${S.suNote}`; }
         if (p.sta != null) { S.sta = HM(p.sta); const dd = dayDiff(p.std, p.sta); if (dd) S.staNote = `${MD(p.sta)} (${dd > 0 ? '+' : ''}${dd})`; }
         R.subs.push(S);
       } else if (k === 'ARR') {
@@ -529,6 +535,7 @@ function renderSheet(M) {
   };
   const content = S => S.kind === 'MISC' ? S.items.map(item).join('')
     : `<div class="line"><span class="flt">${esc(S.f.no)}</span><span class="rt">${S.f.dep} → ${S.f.arr}</span>`
+      + (S.ship ? '<span class="shiptag">SHIP SIDE</span>' : '')
       + (S.f.dh ? '<span class="tm sm">편승 (DH)</span>' : '')
       + (S.blk != null ? `<span class="tm sm">Block ${dur(S.blk)}</span>` : '') + (S.f.ac ? `<span class="sm">${esc(S.f.ac)}</span>` : '')
       + `</div>${S.showCrew ? crewHtml(S.f) : ''}`;
@@ -540,7 +547,7 @@ function renderSheet(M) {
       const head = i ? '' : `<td class="d" rowspan="${subs.length}">${p2(month)}/${p2(R.dn)}<span class="w">${DOW[R.wd]}</span></td>`
         + `<td class="k" rowspan="${subs.length}"><span class="b b-${R.cat}">${['FLY','DH'].includes(R.cat) ? label[R.cat] : codeLabel(R)}</span></td>`;
       return `<tr class="${cls}">${head}`
-        + `<td class="su">${S.su}${S.suNote ? `<span class="s">${S.suNote}</span>` : ''}</td>`
+        + `<td class="su${S.ship ? ' ship' : ''}">${S.ship ? '<span class="tag">SHIP SIDE</span>' : ''}${S.su}${S.suNote ? `<span class="s">${S.suNote}</span>` : ''}</td>`
         + `<td class="std">${S.std || ''}</td>`
         + `<td class="sta">${S.sta}${S.staNote ? `<span class="s">${S.staNote}</span>` : ''}</td>`
         + `<td class="duty">${S.duty ? `<span class="dt${S.duty === 'DH' ? ' dh' : ''}">${esc(S.duty)}</span>` : ''}</td>`
@@ -573,7 +580,7 @@ function summaryText(M) {
     for (const S of R.subs) {
       if (S.kind === 'FLY') {
         const dd = S.f.sta != null ? dayDiff(S.f.std, S.f.sta) : 0;
-        parts.push(`${S.f.no} ${S.f.dep}→${S.f.arr}${S.su ? ` SHOW UP ${S.su}${dayDiff(S.f.std, S.f.showup) ? '(전날)' : ''} /` : ''} STD ${S.std}`
+        parts.push(`${S.f.no} ${S.f.dep}→${S.f.arr}${S.su ? ` SHOW UP ${S.su}${dayDiff(S.f.std, S.f.showup) ? '(전날)' : ''}${S.ship ? ' ★SHIP SIDE★' : ''} /` : ''} STD ${S.std}`
           + (S.sta ? ` / STA ${S.sta}${dd ? `(${dd > 0 ? '+' : ''}${dd})` : ''}` : '') + (S.duty ? ` [${S.duty}]` : ''));
       } else for (const it of S.items) {
         if (it.t === 'ARR') parts.push(`${it.f.no} ${it.f.arr} 도착 ${HM(it.f.sta)}`);
@@ -771,8 +778,9 @@ function updateListShowups() {
     if (!no) { el.textContent = ''; continue; }
     const f = model.flights.find(f => f.no === no && new Date(f.std).getUTCDate() === it.day);
     if (shipLbl) shipLbl.hidden = !(f?.showup != null || it.ship);     // Ship Side only where a Show Up exists
+    el.classList.toggle('ship', !!(f?.ship && f.showup != null));
     el.textContent = f?.showup != null
-      ? `Show Up ${HM(f.showup)}${dayDiff(f.std, f.showup) ? ` (${MD(f.showup)} 전날)` : ''} · ${f.ship ? 'Ship Side' : 'STD'} ${ruleTxt(f.rule.min)}`
+      ? `${f.ship ? 'SHIP SIDE · ' : ''}Show Up ${HM(f.showup)}${dayDiff(f.std, f.showup) ? ` (${MD(f.showup)} 전날)` : ''} · STD ${ruleTxt(f.rule.min)}`
       : (f ? '같은 듀티 후속 구간 (Show Up 없음)' : '');
   }
 }
