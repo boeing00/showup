@@ -224,7 +224,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
   </div>
   <div class="files" id="files"></div>
   <div class="review" id="review" hidden>
-    <div class="rv-head"><b>사진에서 읽은 일정</b><label class="rv-ym"><input id="rvYear" type="number" min="2000" max="2100">년 <input id="rvMonth" type="number" min="1" max="12">월</label><span class="rv-warn">항목마다 원본 사진과 대조하고 <b>[확인]</b>을 체크하세요. Ship Side 쇼업인 편은 <b>[Ship Side]</b>를 고르세요 (STD −1:20).</span></div>
+    <div class="rv-head"><b>사진에서 읽은 일정</b><label class="rv-ym"><input id="rvYear" type="number" min="2000" max="2100">년 <input id="rvMonth" type="number" min="1" max="12">월</label><span class="rv-warn">항목마다 원본 사진과 대조하고 <b>[확인]</b>을 체크하세요. Ship Side 쇼업인 편은 <b>[Ship Side]</b>를 고르세요 (STD −1:20, 국내 공항 출발편만).</span></div>
     <div class="rv-body"><a id="rvLink" target="_blank"><img id="rvImg" alt="원본 사진"></a>
       <div class="rv-right">
         <div class="rv-progress" id="rvProgress"></div>
@@ -455,7 +455,7 @@ function buildModel(sources, cfg) {
     f.dh = f.mine ? f.mine[1] === 'TVL' : /^DH/.test(f.no);
     f.myDuty = f.dh ? 'DH' : (f.mine?.[2] || '');
     f.newDuty = prevArr == null || depU(f) - prevArr >= DUTY_GAP_H * 3600e3;
-    f.ship = !!shipSet?.has(`${new Date(f.std).getUTCDate()}|${f.no}`);
+    f.ship = KR.has(f.dep) && !!shipSet?.has(`${new Date(f.std).getUTCDate()}|${f.no}`);   // no Ship Side for overseas departures
     f.rule = f.ship ? { min: cfg.ship, label: 'Ship Side' } : showupRule(f, cfg);
     f.showup = f.newDuty ? f.std - 60000 * f.rule.min : null;
     prevArr = arrU(f);
@@ -808,9 +808,11 @@ function updateListShowups() {
     note.textContent = '';
     if (!no) { el.textContent = ''; continue; }
     const f = model.flights.find(f => f.no === no && new Date(f.std).getUTCDate() === it.day);
-    if (shipLbl) shipLbl.hidden = !(f?.showup != null || it.ship);     // Ship Side only where a Show Up exists
+    const canShip = !!f && f.showup != null && KR.has(f.dep);          // Korean departures with a Show Up only
+    if (shipLbl) shipLbl.hidden = !canShip;
+    if (f && !KR.has(f.dep)) it.ship = false;                           // drop marks saved before this rule
     el.classList.toggle('ship', !!(f?.ship && f.showup != null));
-    if (f?.showup != null) {
+    if (canShip) {
       const d = model.cfg.ship - showupRule(f, model.cfg).min;   // > 0: Ship Side reports earlier than normal
       if (d >= 0) note.textContent = d ? `ⓘ 이 편은 Ship Side가 기본보다 ${d}분 이릅니다` : 'ⓘ 이 편은 Ship Side와 기본 시각이 같습니다';
     }
