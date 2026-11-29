@@ -68,6 +68,12 @@ body.has-bar .app { padding-bottom:110px; }
 .review .rv-raw summary { font-size:12px; color:var(--mute); cursor:pointer; }
 @media (max-width:600px) { .rv-row { grid-template-columns:38px minmax(0,1fr); } .rv-row .rv-ctl { grid-column:2; } .rv-row .rv-sub { grid-column:2; }
   .rv-row .rv-t { font-size:16px; } .review .rv-list { max-height:none; } }
+.duty-check { margin-top:10px; background:#fff; border:1.5px solid #d9534f; border-radius:12px; padding:10px 12px; font-size:13px; }
+.duty-check > b { color:#a12622; }
+.duty-check .dc { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px; padding-top:8px; border-top:1px solid #f1dada; }
+.duty-check .dc span { flex:1 1 220px; }
+.duty-check button { border:1px solid #cfd6e4; background:#fff; border-radius:8px; padding:8px 10px; font:700 12px inherit; cursor:pointer; color:var(--ink); }
+.duty-check button.on { background:var(--navy); border-color:var(--navy); color:#fff; }
 .drop { display:block; border:2px dashed #9fb2d6; border-radius:12px; background:#fff; padding:18px 14px;
   text-align:center; cursor:pointer; transition:.15s; }
 .drop.over { border-color:var(--navy); background:#f4f7fd; }
@@ -163,6 +169,9 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 .sheet tbody tr td.su.ship { color:#a80000; font-size:13pt; font-weight:900; line-height:1.15; padding:3px 3px 4px; }
 .sheet .shiptag { display:block; width:max-content; margin:0 auto 1px; background:#a80000; color:#fff; font-weight:900;
   font-size:7.5pt; line-height:1.5; border-radius:4px; padding:0 4px; white-space:nowrap; }
+.sheet .chk { display:block; font-size:7.5pt; font-weight:800; color:#a12622; white-space:nowrap; }
+.sheet .line.bad { color:#a12622; }
+.sheet .photo-warn .w1 { font-weight:600; }
 .sheet td.std { width:46px; text-align:center; font-weight:700; font-size:10pt; color:#0b3d91; white-space:nowrap; }
 .sheet tr.has-su td.std { background:#eef3fc; }
 .sheet td.sta { width:54px; text-align:center; font-weight:700; font-size:10pt; color:#37474f; white-space:nowrap; line-height:1.15; }
@@ -258,6 +267,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
     <div class="cfg-btns"><button type="button" class="btn small" id="rDefault">기본값으로</button><button type="button" class="btn small primary" id="rApply">확인</button></div>
   </details>
 
+  <div class="duty-check" id="dutyCheck" hidden></div>
   <div class="msg" id="msg"></div>
   <div class="stage" id="stage"><div class="sheet" id="sheet"></div></div>
 
@@ -314,6 +324,11 @@ function showupRule(f, c) {
 }
 // A new duty (and so a new Show Up) starts when the ground time since the previous arrival is at least this long
 const DUTY_GAP_H = 8;
+const CHECK_GAP_H = [6, 10];      // ground time in this range: the duty split must be checked by a person
+const MAX_SECTOR_H = 18;          // with an unknown arrival time, a later departure than this + 8h is surely a new duty
+// a line that looks like a flight but could not be parsed must never disappear silently
+const FLIGHTISH = /^(?:\?\?|(?:KE|OZ|DH)[A-Z0-9]{2,6}(?:\s|$)|[A-Z0-9]{2}\d{3,4}[A-Z]?\s+[A-Z]{3}\b)/;
+const dutyChoice = new Map();     // user's decision per flight: true = new duty (Show Up), false = same duty
 const FLT_RE = /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/, APT_RE = /^[A-Z]{3}$/, DT_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/;
 const RANKS = new Set(['CAP','FO','SO','CP','FE','INS','SFO']);
 const ROSTER_HDR = new Set(['Flight/Activity','To','STD','A/C','STA','Name','Crew ID','Comment','Duty','Special Duty Code','Acting rank','PIC code','From']);
@@ -394,7 +409,7 @@ function parseFridge(lines) {
   if (!hm) throw new Error('Fridge View에서 "월 연도" 머리글을 찾지 못했습니다.');
   const year = +hm[2], month = MONTHS.indexOf(hm[1]) + 1;
   const title = lines.find(l => l.includes('|')) || '';
-  const days = {}, flights = [];
+  const days = {}, flights = [], arrOnly = [];
   let cur = null;
   for (const l of lines) {
     const dm = l.match(/^([A-Z][a-z]{2}) (\d{1,2})$/);
@@ -407,22 +422,27 @@ function parseFridge(lines) {
     let m;
     if ((m = l.match(FV_FLT))) {
       const [, no, dep, t1, arr, t2] = m;
-      if (t1) {
+      if (!t1 && !t2) days[cur].push(['BAD', l]);          // a flight line without any time
+      else if (t1) {
         const f = { no, dep, std: atTime(cur, t1), arr, sta: t2 ? atTime(cur, t2) : null, ac:'', crew:[] };
         flights.push(f); days[cur].push(['FLY', f]);
         if (t2) days[cur].push(['ARR', f]);
       } else if (t2) {
         const f = [...flights].reverse().find(f => f.no === no && f.sta == null && f.dep === dep);
         if (f) { f.sta = atTime(cur, t2); days[cur].push(['ARR', f]); }
+        else {                                              // departed before this month (or not found): keep it
+          const a = { no, dep, arr, std: null, sta: atTime(cur, t2) };
+          arrOnly.push(a); days[cur].push(['ARRX', a]);
+        }
       }
     } else if ((m = l.match(FV_DUTY))) days[cur].push(['DUTY', m.slice(1)]);
     else if (l.startsWith('LO ')) days[cur].push(['LO', l.slice(3).trim()]);
     else if (OFF_CODES.has(l)) days[cur].push(['OFF', l]);
     else if (LEAVE_CODES.has(l)) days[cur].push(['LV', l]);
     else if (l === 'RESERVE' || l.startsWith('RSV')) days[cur].push(['RES', l]);
-    else days[cur].push(['OTHER', l]);
+    else days[cur].push([FLIGHTISH.test(l) ? 'BAD' : 'OTHER', l]);
   }
-  return { header: { title, stats:'' }, ym:[year, month], days, flights };
+  return { header: { title, stats:'' }, ym:[year, month], days, flights, arrOnly };
 }
 const isFridge = lines => lines.some(l => l.startsWith('ALL TIMINGS')) || (lines.includes('Sunday') && lines.includes('Saturday'));
 
@@ -430,9 +450,9 @@ const isFridge = lines => lines.some(l => l.startsWith('ALL TIMINGS')) || (lines
 function buildModel(sources, cfg) {
   let fridge = null, roster = null;
   for (const s of sources) { if (isFridge(s.lines)) fridge = parseFridge(s.lines); else roster = parseRoster(s.lines); }
-  let header, ym, days, flights;
+  let header, ym, days, flights, arrOnly = [];
   if (fridge) {
-    ({ header, ym, days, flights } = fridge);
+    ({ header, ym, days, flights, arrOnly } = fridge);
     for (const f of flights) {
       const r = roster?.flights.find(r => r.no === f.no && r.std === f.std);
       if (r) { f.ac = r.ac; f.crew = r.crew; f.sta ??= r.sta; }
@@ -451,18 +471,43 @@ function buildModel(sources, cfg) {
   const photoSrc = sources.find(s => s.photo), shipSet = photoSrc?.ship;
   // duty grouping: Show Up only for the first sector of each duty
   const depU = f => realUTC(f.dep, f.std) ?? f.std, arrU = f => f.sta == null ? depU(f) : (realUTC(f.arr, f.sta) ?? f.sta);
-  let prevArr = null;
-  for (const f of [...flights].sort((a, b) => depU(a) - depU(b))) {
+  const warnings = [], md = t => `${new Date(t).getUTCMonth() + 1}/${new Date(t).getUTCDate()}`;
+  const timeline = [...flights.map(f => ({ t: depU(f), f })), ...arrOnly.map(a => ({ t: realUTC(a.arr, a.sta) ?? a.sta, a }))]
+    .sort((x, y) => x.t - y.t);
+  let prev = null;                                          // { end, known: is it a real arrival time, ap }
+  for (const { t, f, a } of timeline) {
+    if (a) {
+      prev = { end: t, known: true, ap: a.arr };
+      if (new Date(a.sta).getUTCDate() > 2) warnings.push(`${md(a.sta)} ${a.no}: 출발편 정보가 없는 도착`);
+      continue;
+    }
     f.mine = f.crew.find(c => c[3] === me) || null;
     f.dh = f.mine ? f.mine[1] === 'TVL' : /^DH/.test(f.no);
     f.myDuty = f.dh ? 'DH' : (f.mine?.[2] || '');
-    f.newDuty = prevArr == null || depU(f) - prevArr >= DUTY_GAP_H * 3600e3;
+    const gap = prev ? depU(f) - prev.end : null, H = 3600e3;
+    let isNew = true; f.check = null; f.gap = null;
+    if (prev && prev.known) {
+      isNew = gap >= DUTY_GAP_H * H; f.gap = gap;
+      if (gap >= CHECK_GAP_H[0] * H && gap < CHECK_GAP_H[1] * H) f.check = 'border';
+    } else if (prev) {                                      // previous arrival time unknown: do not invent a Show Up
+      if (gap < DUTY_GAP_H * H) isNew = false;
+      else if (gap < (MAX_SECTOR_H + DUTY_GAP_H) * H) { isNew = false; f.check = 'unsure'; }
+    }
+    f.choiceKey = `${new Date(f.std).getUTCMonth() + 1}|${new Date(f.std).getUTCDate()}|${f.no}|${HM(f.std)}`;
+    f.decided = !!f.check && dutyChoice.has(f.choiceKey);
+    if (f.decided) isNew = dutyChoice.get(f.choiceKey);
+    f.newDuty = isNew;
     f.ship = shipOk(f) && !!shipSet?.has(`${new Date(f.std).getUTCDate()}|${f.no}`);
     f.rule = f.ship ? { min: cfg.ship, label: 'Ship Side' } : showupRule(f, cfg);
-    f.showup = f.newDuty ? f.std - 60000 * f.rule.min : null;
-    prevArr = arrU(f);
+    f.showup = isNew ? f.std - 60000 * f.rule.min : null;
+    if (f.check && !f.decided) warnings.push(`${md(f.std)} ${f.no}: ${f.check === 'unsure' ? '직전 편 도착시각이 없어 Show Up을 계산하지 않음' : `지상 ${dur(gap)} — 새 듀티인지 확인 (현재 ${isNew ? 'Show Up 표시' : 'Show Up 없음'})`}`);
+    if (prev && !isNew && prev.ap !== f.dep) warnings.push(`${md(f.std)} ${f.no}: 직전 도착(${prev.ap})과 출발 공항(${f.dep})이 다름`);
+    for (const ap of [f.dep, f.arr]) if (!TZ[ap]) warnings.push(`${md(f.std)} ${f.no}: 공항 ${ap} 시간대 정보 없음`);
+    prev = { end: arrU(f), known: f.sta != null, ap: f.arr };
   }
-  return { header, ym, days, flights, me, cfg, fromPhoto: !!photoSrc, photoStatus: photoSrc?.status || '' };
+  for (const key of Object.keys(days).sort()) for (const [k, p] of days[key])
+    if (k === 'BAD') warnings.push(`${+key.slice(5, 7)}/${+key.slice(8)} 읽지 못한 비행 줄: ${p}`);
+  return { header, ym, days, flights, me, cfg, fromPhoto: !!photoSrc, photoStatus: photoSrc?.status || '', warnings: [...new Set(warnings)] };
 }
 
 // Each day -> sub-rows: one per departing flight, plus one for other items (layover, standby, off…)
@@ -476,7 +521,7 @@ function buildRows(M) {
     const fl = evs.filter(e => e[0] === 'FLY').map(e => e[1]);
     const cat = fl.some(f => !f.dh) ? 'FLY' : fl.length ? 'DH' : evs.some(e => e[0] === 'DUTY' && /STBY/.test(e[1][0])) ? 'STBY' : kinds.includes('DUTY') ? 'ETC' : kinds.includes('RES') ? 'RES'
       : (evs.length && kinds.every(k => k === 'OFF')) ? 'OFF' : (evs.length && kinds.every(k => k === 'LV')) ? 'LV'
-      : kinds.includes('ARR') ? 'FLY' : kinds.includes('LO') ? 'LO' : 'ETC';
+      : kinds.includes('ARR') || kinds.includes('ARRX') ? 'FLY' : kinds.includes('LO') ? 'LO' : 'ETC';
     cnt[cat]++;
     const R = { key, dn, wd: new Date(naive(year, month, dn)).getUTCDay(), cat, subs: [] };
     let misc = null, prevCrew = null;
@@ -489,17 +534,26 @@ function buildRows(M) {
           showCrew: !p.dh && p.crew.length > 0 && crewKey !== prevCrew };
         if (!p.dh) prevCrew = crewKey;
         if (p.showup != null) { S.su = HM(p.showup); S.ship = p.ship; S.suNote = `STD ${ruleTxt(p.rule.min)}`; const sd = dayDiff(p.std, p.showup); if (sd) S.suNote = `${MD(p.showup)} 전날 · ${S.suNote}`; }
+        if (p.check && !p.decided) {
+          if (p.showup != null) S.suNote += ' · 듀티 확인';
+          else S.mark = p.check === 'unsure' ? '확인 필요' : '듀티 확인';
+        }
         if (p.sta != null) { S.sta = HM(p.sta); const dd = dayDiff(p.std, p.sta); if (dd) S.staNote = `${MD(p.sta)} (${dd > 0 ? '+' : ''}${dd})`; }
         R.subs.push(S);
       } else if (k === 'ARR') {
         if (dayKey(p.std) !== key) { const S = miscSub(); S.items.push({ t:'ARR', f:p, blk: blockMs(p) }); if (!S.sta) S.sta = HM(p.sta); }
         lastArr[p.arr] = p;
+      } else if (k === 'ARRX') {
+        const S = miscSub(); S.items.push({ t:'ARRX', f:p }); if (!S.sta) S.sta = HM(p.sta);
+        lastArr[p.arr] = p;
+      } else if (k === 'BAD') {
+        miscSub().items.push({ t:'BAD', line:p });
       } else if (k === 'LO') {
         const arr = lastArr[p];
         const nxt = arr && flights.find(f => f.dep === p && f.std > arr.sta);
         let extra = null;
         if (arr && nxt && dayKey(nxt.std) === key && realUTC(p, arr.sta) != null)
-          extra = { stay: dur(realUTC(p, nxt.std) - realUTC(p, arr.sta)), toSu: dur(realUTC(p, nxt.showup ?? nxt.std) - realUTC(p, arr.sta)) };
+          extra = { stay: dur(realUTC(p, nxt.std) - realUTC(p, arr.sta)), toSu: nxt.showup != null ? dur(realUTC(p, nxt.showup) - realUTC(p, arr.sta)) : null };
         miscSub().items.push({ t:'LO', ap:p, extra });
       } else if (k === 'DUTY') {
         const S = miscSub(); S.items.push({ t:'DUTY', code:p[0], ap:p[1], from:p[2], to:p[4] }); S.su = p[2];
@@ -522,7 +576,7 @@ function renderSheet(M) {
   const rstats = [...M.header.stats.matchAll(/([A-Z]+)\s+([\d:]+)/g)].map(m => `${m[1]} ${m[2]}`).join(' · ');
   const label = { FLY:'비행', DH:'편승', LO:'체류', STBY:'STBY', RES:'RESERVE', OFF:'OFF', LV:'휴가', ETC:'—' };
   // non-flight days show the file's own code, unchanged (ALV, T_DO, DO, RESERVE, T_STBY, LO…)
-  const codeLabel = R => [...new Set(R.subs.flatMap(S => (S.items || []).map(i => i.code || (i.t === 'LO' ? 'LO' : null)).filter(Boolean)))].map(esc).join('<br>') || label[R.cat];
+  const codeLabel = R => R.subs.some(S => (S.items || []).some(i => i.t === 'BAD')) ? '확인' : [...new Set(R.subs.flatMap(S => (S.items || []).map(i => i.code || (i.t === 'LO' ? 'LO' : null)).filter(Boolean)))].map(esc).join('<br>') || label[R.cat];
   const crewHtml = f => `<div class="crew">${[...f.crew]
       .sort((a, b) => ((a[2][0] !== 'P') - (b[2][0] !== 'P')) || a[2].localeCompare(b[2]))
       .map(c => `<span class="cm${c[3] === me ? ' me' : ''}"><b>${esc(c[2] || c[0])}</b>${esc(c[4])}</span>`).join('')}</div>`;
@@ -530,8 +584,11 @@ function renderSheet(M) {
     switch (it.t) {
       case 'ARR': return `<div class="line"><span class="flt">${esc(it.f.no)}</span><span class="rt">${it.f.dep} → ${it.f.arr}</span>`
         + `<span class="tm">도착</span><span class="sm">(전일 ${HM(it.f.std)} 출발${it.blk != null ? `, Block ${dur(it.blk)}` : ''})</span></div>`;
+      case 'ARRX': return `<div class="line"><span class="flt">${esc(it.f.no)}</span><span class="rt">${it.f.dep} → ${it.f.arr}</span>`
+        + '<span class="tm">도착</span><span class="sm">(출발편 정보 없음)</span></div>';
+      case 'BAD': return `<div class="line bad">⚠ 읽지 못한 비행 줄: <b>${esc(it.line)}</b></div>`;
       case 'LO': return `<div class="line"><b>LO ${esc(it.ap)}</b>`
-        + (it.extra ? ` <span class="sm">· 체류 ${it.extra.stay} (Show Up까지 ${it.extra.toSu})</span>` : '') + '</div>';
+        + (it.extra ? ` <span class="sm">· 체류 ${it.extra.stay}${it.extra.toSu ? ` (Show Up까지 ${it.extra.toSu})` : ''}</span>` : '') + '</div>';
       case 'DUTY': return `<div class="line"><b>${esc(it.code)}</b> ${it.ap} ${it.from} – ${it.to}</div>`;
       default: return `<div class="line"><b>${esc(it.code)}</b></div>`;
     }
@@ -549,7 +606,7 @@ function renderSheet(M) {
       const head = i ? '' : `<td class="d" rowspan="${subs.length}">${p2(month)}/${p2(R.dn)}<span class="w">${DOW[R.wd]}</span></td>`
         + `<td class="k" rowspan="${subs.length}"><span class="b b-${R.cat}">${['FLY','DH'].includes(R.cat) ? label[R.cat] : codeLabel(R)}</span></td>`;
       return `<tr class="${cls}">${head}`
-        + `<td class="su${S.ship ? ' ship' : ''}">${S.ship ? '<span class="shiptag">SHIP SIDE</span>' : ''}${S.su}${S.suNote ? `<span class="s">${S.suNote}</span>` : ''}</td>`
+        + `<td class="su${S.ship ? ' ship' : ''}">${S.ship ? '<span class="shiptag">SHIP SIDE</span>' : ''}${S.su}${S.mark ? `<span class="chk">${S.mark}</span>` : ''}${S.suNote ? `<span class="s">${S.suNote}</span>` : ''}</td>`
         + `<td class="std">${S.std || ''}</td>`
         + `<td class="sta">${S.sta}${S.staNote ? `<span class="s">${S.staNote}</span>` : ''}</td>`
         + `<td class="duty">${S.duty ? `<span class="dt${S.duty === 'DH' ? ' dh' : ''}">${esc(S.duty)}</span>` : ''}</td>`
@@ -564,6 +621,7 @@ function renderSheet(M) {
   return `<div class="hdr"><div><h2>${year}년 ${month}월 스케줄</h2><div class="sub">${esc(name)}${meta ? ' · ' + esc(meta) : ''}</div></div>
     <div class="right">Show Up 계산 포함 · 모든 시간 현지시각(SLT)<br>${esc(rstats)}</div></div>
     ${M.fromPhoto ? `<div class="photo-warn">⚠ 사진 인식으로 만든 객실 스케줄입니다 — 편명·시간·Show Up을 원본 스케줄과 반드시 대조하세요. ${esc(M.photoStatus)}</div>` : ''}
+    ${M.warnings.length ? `<div class="photo-warn">⚠ 확인 필요 ${M.warnings.length}건${M.warnings.map(w => `<div class="w1">· ${esc(w)}</div>`).join('')}</div>` : ''}
     <div class="stats">${cards.map(([k, v, c]) => `<div class="stat"><span>${k}</span><b style="color:${c}">${v}</b></div>`).join('')}</div>
     <table><thead><tr><th>날짜</th><th>구분</th><th class="c su">SHOW UP</th><th class="c">STD</th><th class="c">STA</th><th class="c">DUTY</th><th>내용</th></tr></thead>
     <tbody>${body}</tbody></table>
@@ -585,7 +643,8 @@ function summaryText(M) {
         parts.push(`${S.f.no} ${S.f.dep}→${S.f.arr}${S.su ? ` SHOW UP ${S.su}${dayDiff(S.f.std, S.f.showup) ? '(전날)' : ''}${S.ship ? ' ★SHIP SIDE★' : ''} /` : ''} STD ${S.std}`
           + (S.sta ? ` / STA ${S.sta}${dd ? `(${dd > 0 ? '+' : ''}${dd})` : ''}` : '') + (S.duty ? ` [${S.duty}]` : ''));
       } else for (const it of S.items) {
-        if (it.t === 'ARR') parts.push(`${it.f.no} ${it.f.arr} 도착 ${HM(it.f.sta)}`);
+        if (it.t === 'ARR' || it.t === 'ARRX') parts.push(`${it.f.no} ${it.f.arr} 도착 ${HM(it.f.sta)}`);
+        else if (it.t === 'BAD') parts.push(`⚠ 읽지 못한 줄: ${it.line}`);
         else if (it.t === 'LO') parts.push(`LO ${it.ap}`);
         else if (it.t === 'DUTY') parts.push(`${it.code} ${it.from}-${it.to}`);
         else parts.push(it.code);
@@ -594,6 +653,7 @@ function summaryText(M) {
     out.push(`${d} ${parts.join(' · ') || '-'}`);
   }
   const r = m => `-${Math.floor(m/60)}:${p2(m%60)}`, c = M.cfg;
+  if (M.warnings.length) out.push('', '⚠ 확인 필요', ...M.warnings.map(w => `· ${w}`));
   out.push('', `* Show Up (${M.fromPhoto ? `객실 기준(설정값), Ship Side 선택한 편 ${r(c.ship)}` : 'FOM 2.2.9.2'}, 듀티 첫 구간): 국제선 ICN ${r(c.intlICN)}, 그 외 ${r(c.intlOther)} / 국내선 GMP ${r(c.domGMP)}, ICN ${r(c.domICN)}, 지방 ${r(c.domStn)} (현지시각)`);
   return out.join('\n');
 }
@@ -632,6 +692,18 @@ function fit() {
 }
 addEventListener('resize', fit);
 
+function renderDutyCheck() {
+  const box = $('dutyCheck'), list = (model?.flights || []).filter(f => f.check).sort((a, b) => a.std - b.std);
+  box.hidden = !list.length;
+  box.innerHTML = list.length ? '<b>듀티 확인 — Show Up이 필요한지 골라 주세요</b>' + list.map(f => `<div class="dc" data-k="${esc(f.choiceKey)}">
+      <span>${MD(f.std)} <b>${esc(f.no)}</b> ${f.dep}→${f.arr} STD ${HM(f.std)} · ${f.check === 'unsure' ? '직전 편 도착시각 없음' : `직전 도착 후 지상 ${dur(f.gap)}`}</span>
+      <button type="button" data-v="1" class="${f.decided && f.newDuty ? 'on' : ''}">Show Up 표시 (새 듀티)</button>
+      <button type="button" data-v="0" class="${f.decided && !f.newDuty ? 'on' : ''}">Show Up 없음 (같은 듀티)</button></div>`).join('') : '';
+}
+$('dutyCheck').addEventListener('click', e => {
+  const b = e.target.closest('button'), row = e.target.closest('.dc'); if (!b || !row) return;
+  dutyChoice.set(row.dataset.k, b.dataset.v === '1'); render();
+});
 function render() {
   if (!sources.length) return;
   saveCfg();
@@ -643,6 +715,7 @@ function render() {
     if (!sources.some(s => s.photo)) msg(model.flights.some(f => !f.crew.length) && sources.length < 2
       ? 'Crew Roster PDF도 함께 올리면 크루 명단과 DUTY가 표시됩니다.' : '', 'info');
     fit();
+    renderDutyCheck();
     if (photo) updateListShowups();
   } catch (e) { console.error(e); msg(e.message, 'err'); $('stage').classList.remove('on'); $('bar').classList.remove('on'); document.body.classList.remove('has-bar'); }
 }
@@ -652,6 +725,7 @@ function showChips() {
 }
 // role: 'pilot' = CWP roster PDFs (text), 'cabin' = portal screenshots / picture PDFs (recognised)
 async function addFiles(list, role) {
+  dutyChoice.clear();
   msg('파일 읽는 중…', 'info');
   const photos = [], photoNames = [], texts = [];
   for (const f of list) {
@@ -816,7 +890,7 @@ function updateListShowups() {
     el.classList.toggle('ship', !!(f?.ship && f.showup != null));
     el.textContent = f?.showup != null
       ? `${f.ship ? 'SHIP SIDE · ' : ''}Show Up ${HM(f.showup)}${dayDiff(f.std, f.showup) ? ` (${MD(f.showup)} 전날)` : ''} · STD ${ruleTxt(f.rule.min)}`
-      : (f ? '같은 듀티 후속 구간 (Show Up 없음)' : '');
+      : (f ? (f.check && !f.decided ? '듀티 확인 필요 (아래 [듀티 확인]에서 선택)' : '같은 듀티 후속 구간 (Show Up 없음)') : '');
   }
 }
 let listTimer = 0;
@@ -970,7 +1044,7 @@ $('bImg').onclick = e => busy(e.currentTarget, async () => shareFile(await pngBl
 }
 $('bReset').onclick = () => {
   clearMarks();                                    // reset also forgets this month's saved marks
-  sources = []; model = null; hideReview();
+  sources = []; model = null; hideReview(); dutyChoice.clear(); $('dutyCheck').hidden = true;
   $('filePilot').value = ''; $('fileCabin').value = ''; $('files').innerHTML = ''; $('sheet').innerHTML = '';
   $('stage').classList.remove('on'); $('stage').style.height = ''; $('bar').classList.remove('on'); document.body.classList.remove('has-bar');
   msg('', '');
