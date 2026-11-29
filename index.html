@@ -556,7 +556,8 @@ function buildRows(M) {
           extra = { stay: dur(realUTC(p, nxt.std) - realUTC(p, arr.sta)), toSu: nxt.showup != null ? dur(realUTC(p, nxt.showup) - realUTC(p, arr.sta)) : null };
         miscSub().items.push({ t:'LO', ap:p, extra });
       } else if (k === 'DUTY') {
-        const S = miscSub(); S.items.push({ t:'DUTY', code:p[0], ap:p[1], from:p[2], to:p[4] }); S.su = p[2];
+        const S = miscSub(); S.items.push({ t:'DUTY', code:p[0], ap:p[1], from:p[2], to:p[4] });
+        if (!/STBY/.test(p[0])) S.su = p[2];     // standby has no Show Up time
       } else miscSub().items.push({ t:k, code:p });
     }
     rows.push(R);
@@ -626,7 +627,7 @@ function renderSheet(M) {
     <table><thead><tr><th>날짜</th><th>구분</th><th class="c su">SHOW UP</th><th class="c">STD</th><th class="c">STA</th><th class="c">DUTY</th><th>내용</th></tr></thead>
     <tbody>${body}</tbody></table>
     <div class="note">Show Up (${M.fromPhoto ? '객실승무원' : 'FOM 2.2.9.2'}): 국제선 ICN ${ruleTxt(cfg.intlICN)} · 그 외 ${ruleTxt(cfg.intlOther)} / 국내선 GMP ${ruleTxt(cfg.domGMP)} · ICN ${ruleTxt(cfg.domICN)} · 지방 ${ruleTxt(cfg.domStn)}${M.fromPhoto ? ` · Ship Side ${ruleTxt(cfg.ship)} (선택한 편)` : ''}.
-    듀티 첫 구간에만 표시(직전 도착 후 ${DUTY_GAP_H}시간 이상 = 새 듀티). 스탠바이는 시작 시각. Block·체류는 시간대 환산 계산값, Block 합계에서 DH 제외.
+    듀티 첫 구간에만 표시(직전 도착 후 ${DUTY_GAP_H}시간 이상 = 새 듀티). 스탠바이는 Show Up 없음. Block·체류는 시간대 환산 계산값, Block 합계에서 DH 제외.
     생성 ${now.getFullYear()}-${p2(now.getMonth()+1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}.</div>`;
 }
 
