@@ -224,7 +224,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
   </div>
   <div class="files" id="files"></div>
   <div class="review" id="review" hidden>
-    <div class="rv-head"><b>사진에서 읽은 일정</b><label class="rv-ym"><input id="rvYear" type="number" min="2000" max="2100">년 <input id="rvMonth" type="number" min="1" max="12">월</label><span class="rv-warn">항목마다 원본 사진과 대조하고 <b>[확인]</b>을 체크하세요. Ship Side 쇼업인 편은 <b>[Ship Side]</b>를 고르세요 (STD −1:20, 국내 공항 출발편만).</span></div>
+    <div class="rv-head"><b>사진에서 읽은 일정</b><label class="rv-ym"><input id="rvYear" type="number" min="2000" max="2100">년 <input id="rvMonth" type="number" min="1" max="12">월</label><span class="rv-warn">항목마다 원본 사진과 대조하고 <b>[확인]</b>을 체크하세요. Ship Side 쇼업인 편은 <b>[Ship Side]</b>를 고르세요 (STD −1:20, 인천 출발 국제선만).</span></div>
     <div class="rv-body"><a id="rvLink" target="_blank"><img id="rvImg" alt="원본 사진"></a>
       <div class="rv-right">
         <div class="rv-progress" id="rvProgress"></div>
@@ -305,6 +305,8 @@ for (const [tz, aps] of Object.entries({
 // Korean airports: a flight is domestic when both ends are in this set
 const KR = new Set(['ICN','GMP','PUS','CJU','TAE','KWJ','CJJ','RSU','USN','KPO','MWX','YNY','WJU','HIN','KUV']);
 // FOM 2.2.9.2 Show Up Time for Flight Crew (minutes before STD/ETD)
+// Ship Side is offered only on international departures from ICN
+const shipOk = f => f.dep === 'ICN' && !KR.has(f.arr);
 function showupRule(f, c) {
   const dom = KR.has(f.dep) && KR.has(f.arr);
   if (dom) return f.dep === 'GMP' ? { min:c.domGMP, label:'국내 GMP' } : f.dep === 'ICN' ? { min:c.domICN, label:'국내 ICN' } : { min:c.domStn, label:'국내 지방' };
@@ -455,7 +457,7 @@ function buildModel(sources, cfg) {
     f.dh = f.mine ? f.mine[1] === 'TVL' : /^DH/.test(f.no);
     f.myDuty = f.dh ? 'DH' : (f.mine?.[2] || '');
     f.newDuty = prevArr == null || depU(f) - prevArr >= DUTY_GAP_H * 3600e3;
-    f.ship = KR.has(f.dep) && !!shipSet?.has(`${new Date(f.std).getUTCDate()}|${f.no}`);   // no Ship Side for overseas departures
+    f.ship = shipOk(f) && !!shipSet?.has(`${new Date(f.std).getUTCDate()}|${f.no}`);
     f.rule = f.ship ? { min: cfg.ship, label: 'Ship Side' } : showupRule(f, cfg);
     f.showup = f.newDuty ? f.std - 60000 * f.rule.min : null;
     prevArr = arrU(f);
@@ -808,14 +810,10 @@ function updateListShowups() {
     note.textContent = '';
     if (!no) { el.textContent = ''; continue; }
     const f = model.flights.find(f => f.no === no && new Date(f.std).getUTCDate() === it.day);
-    const canShip = !!f && f.showup != null && KR.has(f.dep);          // Korean departures with a Show Up only
+    const canShip = !!f && f.showup != null && shipOk(f);              // ICN international departures only
     if (shipLbl) shipLbl.hidden = !canShip;
-    if (f && !KR.has(f.dep)) it.ship = false;                           // drop marks saved before this rule
+    if (f && !shipOk(f)) it.ship = false;                               // drop marks saved before this rule
     el.classList.toggle('ship', !!(f?.ship && f.showup != null));
-    if (canShip) {
-      const d = model.cfg.ship - showupRule(f, model.cfg).min;   // > 0: Ship Side reports earlier than normal
-      if (d >= 0) note.textContent = d ? `ⓘ 이 편은 Ship Side가 기본보다 ${d}분 이릅니다` : 'ⓘ 이 편은 Ship Side와 기본 시각이 같습니다';
-    }
     el.textContent = f?.showup != null
       ? `${f.ship ? 'SHIP SIDE · ' : ''}Show Up ${HM(f.showup)}${dayDiff(f.std, f.showup) ? ` (${MD(f.showup)} 전날)` : ''} · STD ${ruleTxt(f.rule.min)}`
       : (f ? '같은 듀티 후속 구간 (Show Up 없음)' : '');
