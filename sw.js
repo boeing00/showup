@@ -1,5 +1,5 @@
 // Offline cache: app shell + CDN libraries. Roster PDFs are never cached or sent anywhere.
-const CACHE = 'showup-v26';
+const CACHE = 'showup-v27';
 const SHELL = ['./', './index.html', './ocr.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 const CDN = [
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
@@ -40,4 +40,20 @@ self.addEventListener('fetch', e => {
   e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
     const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return res;
   }).catch(() => caches.match(req, { ignoreSearch: true }).then(hit => hit || caches.match('./index.html'))));
+});
+
+// Gate push notifications (sent by the Show Up gate server)
+self.addEventListener('push', e => {
+  let m = {}; try { m = e.data ? e.data.json() : {}; } catch { m = { title: e.data?.text() || 'Show Up' }; }
+  e.waitUntil(self.registration.showNotification(m.title || 'Show Up', {
+    body: m.body || '', tag: m.tag || undefined, renotify: !!m.tag,
+    icon: 'icon-192.png', badge: 'icon-192.png', data: { url: self.registration.scope },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => {
+    const w = ws.find(w => w.url.startsWith(self.registration.scope));
+    return w ? w.focus() : clients.openWindow(e.notification.data?.url || './');
+  }));
 });

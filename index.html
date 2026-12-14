@@ -120,6 +120,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 .btn.kakao { background:#fee500; color:#191919; }
 .btn:disabled { opacity:.5; }
 .btn.reset { background:#fff; color:#c62828; border:1.5px solid #e6b3b1; }
+.btn.gate { background:#fff3d6; color:#8a4b00; }
 .app { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; }
 .sig { margin-top:auto; padding:40px 0 4px; text-align:center; font-size:11px; color:#9aa3b5; letter-spacing:.2px; }
 .sig a { color:#7a8496; text-decoration:none; border-bottom:1px dotted #b9c1d0; }
@@ -207,7 +208,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 <div class="app">
   <div class="top">
     <h1>Show Up 스케줄</h1>
-    <p>로스터 PDF나 스케줄 캡처를 올리면 Show Up을 계산해 월간 스케줄로 정리합니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
+    <p>로스터 PDF나 스케줄 캡처를 올리면 Show Up을 계산해 월간 스케줄로 정리합니다. 파일은 이 기기 밖으로 나가지 않습니다. (게이트 알림을 켜면 인천 출발 편의 편명·출발시각만 알림 서버로 보냅니다.)</p>
   </div>
   <div class="caution" role="note">
     <b>⚠ 객실승무원 주의</b>
@@ -280,6 +281,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
   <button class="btn" id="bText">텍스트</button>
   <button class="btn" id="bMail">이메일</button>
   <button class="btn" id="bPdf">PDF 저장</button>
+  <button class="btn gate" id="bGate" hidden>🔔 게이트 알림</button>
   <button class="btn reset" id="bReset">초기화</button>
 </div></div>
 <div class="toast" id="toast"></div>
@@ -718,6 +720,7 @@ function render() {
     fit();
     renderDutyCheck();
     if (photo) updateListShowups();
+    showGateBtn();
   } catch (e) { console.error(e); msg(e.message, 'err'); $('stage').classList.remove('on'); $('bar').classList.remove('on'); document.body.classList.remove('has-bar'); }
 }
 
@@ -1047,7 +1050,7 @@ $('bReset').onclick = () => {
   clearMarks();                                    // reset also forgets this month's saved marks
   sources = []; model = null; hideReview(); dutyChoice.clear(); $('dutyCheck').hidden = true;
   $('filePilot').value = ''; $('fileCabin').value = ''; $('files').innerHTML = ''; $('sheet').innerHTML = '';
-  $('stage').classList.remove('on'); $('stage').style.height = ''; $('bar').classList.remove('on'); document.body.classList.remove('has-bar');
+  $('stage').classList.remove('on'); $('stage').style.height = ''; $('bar').classList.remove('on'); $('bGate').hidden = true; document.body.classList.remove('has-bar');
   msg('', '');
   scrollTo({ top: 0, behavior: 'smooth' });
   toast('초기화했습니다. 새 PDF를 올려 주세요.');
@@ -1078,6 +1081,48 @@ if ('serviceWorker' in navigator && !inArtifact() && location.protocol !== 'file
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
 }
+
+// ------------------------------------------------------------------ gate push alerts
+// Server: worker/worker.js (Cloudflare). Only ICN departures (flight no., STD, destination) are sent there.
+const PUSH_SERVER = 'https://showup-gate.msyim00.workers.dev';
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushOk = () => !!PUSH_SERVER && !inArtifact() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const gateFlights = () => {
+  const now = Date.now() + 9 * 3600e3;                     // KST wall clock as naive ms (ICN departures)
+  return (model?.flights || []).filter(f => f.dep === 'ICN' && f.std > now - 3600e3)
+    .map(f => ({ no: f.no, arr: f.arr, std: `${dayKey(f.std)}T${HM(f.std)}` }));
+};
+function showGateBtn() { $('bGate').hidden = !(PUSH_SERVER && model && (pushOk() || isIOS)); }
+const b64uToBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function api(path, body) {
+  const r = await fetch(PUSH_SERVER + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `서버 오류 ${r.status}`);
+  return j;
+}
+$('bGate').onclick = e => busy(e.currentTarget, async () => {
+  if (isIOS && !standalone) {
+    msg('아이폰은 홈 화면에 추가한 앱에서만 알림을 받을 수 있습니다. Safari 아래쪽 공유 버튼 → [홈 화면에 추가] → 홈 화면의 Show Up 아이콘으로 열어서 PDF를 다시 올린 뒤 [게이트 알림]을 눌러 주세요.', 'info');
+    return;
+  }
+  if (!pushOk()) { msg('이 브라우저는 푸시 알림을 지원하지 않습니다. 안드로이드는 Chrome, 아이폰은 홈 화면에 추가한 앱에서 사용해 주세요.', 'err'); return; }
+  const flights = gateFlights();
+  if (!flights.length) { toast('앞으로 남은 인천 출발 편이 없습니다'); return; }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { msg('알림이 차단되어 있습니다. 휴대폰 설정에서 이 앱의 알림을 허용한 뒤 다시 눌러 주세요.', 'err'); return; }
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  const first = !sub;
+  if (!sub) {
+    const { key } = await api('/vapid');
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(key) });
+  }
+  const r = await api('/subscribe', { subscription: sub.toJSON(), flights });
+  if (first) await api('/testpush', { subscription: sub.toJSON() }).catch(() => {});
+  const nx = r.next ? `${+r.next.slice(5, 7)}/${+r.next.slice(8, 10)} ${r.next.slice(11)}` : '';
+  msg(`게이트 알림 등록: 인천 출발 ${flights.length}편. 각 편 STD 2시간 30분 전에 출발 게이트를 알려 드리고, 그 뒤 게이트가 배정·변경되면 STD 30분 전까지 다시 알려 드립니다.${nx ? ` 다음 출발 STD ${nx}.` : ''}${first ? ' 방금 테스트 알림을 보냈습니다.' : ''}`, 'info');
+});
 
 $('bMail').onclick = async () => {
   const subject = `${model.ym[0]}년 ${model.ym[1]}월 스케줄`, body = summaryText(model);
