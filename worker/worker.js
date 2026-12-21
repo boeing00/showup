@@ -130,9 +130,12 @@ async function callApi(env, flightNo, ymd) {
 async function lookupFlight(env, flightNo, stdUtc, cache) {
   const want = utcToKst(stdUtc), wantStamp = want.ymd + want.hm.replace(':', '');
   const ck = flightNo + want.ymd;
-  if (!cache.has(ck)) cache.set(ck, callApi(env, flightNo, want.ymd).then(r => r.status === 200 ? items(r.data) : null).catch(() => null));
-  const list = await cache.get(ck);
-  if (!list) return { error: true };
+  if (!cache.has(ck)) cache.set(ck, callApi(env, flightNo, want.ymd)
+    .then(r => r.status === 200 && r.data ? { list: items(r.data) } : { err: `API ${r.status} ${r.text.slice(0, 120)}` })
+    .catch(e => ({ err: `API fetch ${String(e?.message || e)}` })));
+  const res = await cache.get(ck);
+  if (res.err) return { error: res.err };
+  const list = res.list;
   const norm = s => String(s || '').toUpperCase().replace(/\s/g, '');
   const cands = list.filter(x => norm(pick(x, /^flight_?id$/i)) === norm(flightNo));
   const f = cands.find(x => String(pick(x, /^schedule_?date_?time$/i) || '').startsWith(wantStamp))
@@ -147,6 +150,17 @@ async function lookupFlight(env, flightNo, stdUtc, cache) {
     status: String(pick(f, /^remark$/i) ?? '').trim(),
     estimated: String(pick(f, /^estimated_?date_?time$/i) ?? '').trim(),
   };
+}
+
+// ------------------------------------------------------------------ event log (KV log:YYYY-MM-DD, kept 14 days; view at /log)
+async function logEvent(env, ev) {
+  const t = utcToKst(Date.now()), rec = { at: `${t.ymd.slice(4, 6)}/${t.ymd.slice(6)} ${t.hm}`, ...ev };
+  console.log('showup', JSON.stringify(rec));
+  try {
+    const key = `log:${t.ymd}`, list = (await env.SHOWUP_KV.get(key, 'json')) || [];
+    list.push(rec);
+    await env.SHOWUP_KV.put(key, JSON.stringify(list.slice(-300)), { expirationTtl: 14 * 86400 });
+  } catch (e) { console.log('showup log failed', String(e)); }
 }
 
 // ------------------------------------------------------------------ messages
@@ -166,6 +180,7 @@ function message(fl, info, kind) {
 }
 
 // ------------------------------------------------------------------ scheduled job
+const ok = st => typeof st === 'number' && st >= 200 && st < 300;
 async function runCron(env) {
   const now = Date.now(), cache = new Map();
   let cursor;
@@ -179,27 +194,32 @@ async function runCron(env) {
         const std = kstToUtc(fl.std), first = std - LEAD_MIN * 60e3, until = std - FOLLOW_UNTIL_MIN * 60e3;
         if (now < first - 2 * 60e3 || now > until || fl.done) continue;
         if (fl.sent && now - (fl.checked || 0) < (RECHECK_MIN - 1) * 60e3) continue;
-        const info = await lookupFlight(env, fl.no, std, cache);
+        let info;
+        try { info = await lookupFlight(env, fl.no, std, cache); } catch (e) { info = { error: String(e?.message || e) }; }
         fl.checked = now; changed = true;
-        if (info.error) continue;
+        if (info.error) { await logEvent(env, { flight: fl.no, std: fl.std, event: 'api-error', detail: info.error }); continue; }
         if (!info.found) {
-          if (!fl.sent) { fl.sent = true; fl.gate = '';
-            const st = await sendPush(env, rec.sub, { title: `${fl.no} ICN→${fl.arr || ''} 운항정보 없음`, body: `인천공항 운항정보에서 이 편을 찾지 못했습니다. STD ${fl.std.slice(11)}`, tag: fl.key });
-            if (st === 404 || st === 410) gone = true; }
+          if (!fl.sent) {
+            const st = await sendPush(env, rec.sub, { title: `${fl.no} ICN→${fl.arr || ''} 운항정보 없음`, body: `인천공항 운항정보에서 이 편을 찾지 못했습니다. STD ${fl.std.slice(11)}`, tag: fl.key }).catch(e => `error ${e?.message || e}`);
+            await logEvent(env, { flight: fl.no, std: fl.std, event: 'not-found', push: st, device: name.slice(4, 10) });
+            if (st === 404 || st === 410) gone = true;
+            else if (ok(st)) { fl.sent = true; fl.gate = ''; } }   // failed sends are retried on the next run
           continue;
         }
         const kind = !fl.sent ? 'first' : (info.gate && info.gate !== fl.gate) ? (fl.gate ? 'change' : 'assigned') : null;
         const cancelled = /결항|CANCEL/i.test(info.status);
         if (kind || (cancelled && !fl.cancelled)) {
-          const st = await sendPush(env, rec.sub, { ...message(fl, info, kind), tag: fl.key });
+          const st = await sendPush(env, rec.sub, { ...message(fl, info, kind), tag: fl.key }).catch(e => `error ${e?.message || e}`);
+          await logEvent(env, { flight: fl.no, std: fl.std, event: cancelled ? 'cancelled' : kind, gate: info.gate, push: st, device: name.slice(4, 10) });
           if (st === 404 || st === 410) gone = true;
-          fl.sent = true; fl.gate = info.gate; if (cancelled) { fl.cancelled = true; fl.done = true; }
+          else if (ok(st)) { fl.sent = true; fl.gate = info.gate; if (cancelled) { fl.cancelled = true; fl.done = true; } }
         }
       }
       // drop finished flights
       const before = rec.flights.length;
       rec.flights = rec.flights.filter(fl => kstToUtc(fl.std) + KEEP_AFTER_MIN * 60e3 > now);
       if (rec.flights.length !== before) changed = true;
+      if (gone) await logEvent(env, { event: 'device-removed', reason: 'push subscription expired (404/410)', device: name.slice(4, 10) });
       if (gone || !rec.flights.length) await env.SHOWUP_KV.delete(name);
       else if (changed) await env.SHOWUP_KV.put(name, JSON.stringify(rec));
     }
@@ -238,6 +258,7 @@ export default {
           updated: now };
         if (!rec.flights.length) { await env.SHOWUP_KV.delete(name); return json(h, { ok: true, count: 0, next: null }); }
         await env.SHOWUP_KV.put(name, JSON.stringify(rec));
+        await logEvent(env, { event: 'subscribe', device: name.slice(4, 10), flights: rec.flights.map(f => `${f.no} ${f.std.slice(5).replace('T', ' ')}`) });
         return json(h, { ok: true, count: rec.flights.length, next: rec.flights.find(f => kstToUtc(f.std) > now)?.std || null });
       }
 
@@ -256,6 +277,7 @@ export default {
       if (url.pathname === '/testpush' && req.method === 'POST') {
         const { subscription: sub } = await req.json();
         const st = await sendPush(env, sub, { title: '게이트 알림 테스트', body: '이 알림이 보이면 설정이 끝난 것입니다.', tag: 'test' });
+        await logEvent(env, { event: 'testpush', push: st, device: (await sha(sub.endpoint)).slice(0, 6) });
         return json(h, { status: st }, st >= 200 && st < 300 ? 200 : 502);
       }
 
@@ -275,6 +297,20 @@ export default {
           raw: r.text.slice(0, 1500) });
       }
 
+      // 알림 기록 보기: /log  또는 /log?day=20261220
+      if (url.pathname === '/log') {
+        const day = (url.searchParams.get('day') || '').replace(/-/g, '');
+        const days = /^\d{8}$/.test(day) ? [day] : [...Array(7)].map((_, i) => utcToKst(Date.now() - i * 864e5).ymd);
+        const out = {};
+        for (const d of days) { const l = await env.SHOWUP_KV.get(`log:${d}`, 'json'); if (l) out[d] = l; }
+        const devices = [];
+        for (const k of (await env.SHOWUP_KV.list({ prefix: 'sub:' })).keys) {
+          const r = await env.SHOWUP_KV.get(k.name, 'json');
+          devices.push({ device: k.name.slice(4, 10), flights: (r?.flights || []).map(f => `${f.no} ${f.std.slice(5).replace('T', ' ')}${f.sent ? ` (알림 ${f.gate || '-'})` : ''}`) });
+        }
+        return json(h, { now: utcToKst(Date.now()), devices, log: out });
+      }
+
       if (url.pathname === '/') return json(h, { ok: true, service: 'showup gate push' });
       return json(h, { error: 'not found' }, 404);
     } catch (e) {
@@ -282,6 +318,6 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runCron(env));
+    ctx.waitUntil(runCron(env).catch(e => logEvent(env, { event: 'cron-error', detail: String(e?.stack || e).slice(0, 300) })));
   },
 };
