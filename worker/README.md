@@ -46,11 +46,11 @@
 
 ## 알림 기록 보기
 
-`https://showup-gate.<계정이름>.workers.dev/log` 를 열면 최근 7일 동안의 기록이 나옵니다.
-특정 날짜만 보려면 `/log?day=20261220` 처럼 날짜를 붙입니다.
+기록에는 등록된 편 정보가 들어 있어 공개 주소로는 볼 수 없습니다.
+Cloudflare에 로그인 → Storage & databases → Workers KV → `showup` → KV Pairs에서 확인합니다.
 
-- `devices`: 지금 등록된 휴대폰과 편 목록. 휴대폰은 알림 주소에서 만든 6글자 표식으로만 구분합니다.
-- `log`: 등록(subscribe), 첫 알림(first), 게이트 배정(assigned), 변경(change), 결항(cancelled), 운항정보 없음(not-found), API 오류(api-error), 테스트(testpush) 기록.
+- `sub:`로 시작하는 줄: 등록된 휴대폰 한 대와 편 목록.
+- `log:날짜` 줄: 등록(subscribe), 첫 알림(first), 게이트 배정(assigned), 변경(change), 결항(cancelled), 운항정보 없음(not-found), API 오류(api-error), 테스트(testpush) 기록.
   `push`가 201이면 구글·애플 푸시 서버가 받은 것이고, 오류면 5분 뒤 다시 보냅니다.
 - 기록은 14일 뒤 자동 삭제됩니다.
 

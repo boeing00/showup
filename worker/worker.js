@@ -162,7 +162,7 @@ async function lookupFlight(env, flightNo, stdUtc, cache) {
   };
 }
 
-// ------------------------------------------------------------------ event log (KV log:YYYY-MM-DD, kept 14 days; view at /log)
+// ------------------------------------------------------------------ event log (KV log:YYYY-MM-DD, kept 14 days; view only in the Cloudflare dashboard: KV > showup)
 async function logEvent(env, ev) {
   const t = utcToKst(Date.now()), rec = { at: `${t.ymd.slice(4, 6)}/${t.ymd.slice(6)} ${t.hm}`, ...ev };
   console.log('showup', JSON.stringify(rec));
@@ -285,10 +285,17 @@ export default {
       }
 
       if (url.pathname === '/testpush' && req.method === 'POST') {
-        const { subscription: sub } = await req.json();
-        const st = await sendPush(env, sub, { title: '게이트 알림 테스트', body: '이 알림이 보이면 설정이 끝난 것입니다.', tag: 'test' });
+        const { subscription: sub, flight } = await req.json();
+        let msg = { title: '게이트 알림 테스트', body: '이 알림이 보이면 설정이 끝난 것입니다.' };
+        if (FLT.test(flight?.no) && STD.test(flight?.std)) {   // sample with a real gate; only for devices already registered
+          if (!(await env.SHOWUP_KV.get('sub:' + await sha(sub.endpoint)))) return json(h, { error: '등록된 휴대폰이 아닙니다' }, 403);
+          const info = await lookupFlight(env, flight.no, kstToUtc(flight.std), new Map());
+          if (!info.found) return json(h, { error: info.error || '편을 찾지 못했습니다' }, 502);
+          msg = message(flight, info, 'first'); msg.title = '[테스트] ' + msg.title;
+        }
+        const st = await sendPush(env, sub, { ...msg, tag: 'test' });
         await logEvent(env, { event: 'testpush', push: st, device: (await sha(sub.endpoint)).slice(0, 6) });
-        return json(h, { status: st }, st >= 200 && st < 300 ? 200 : 502);
+        return json(h, { status: st, title: msg.title, body: msg.body }, st >= 200 && st < 300 ? 200 : 502);
       }
 
       // API 연결 확인: /test?flight=OZ102 (&day=20261214)  (하루 30번까지)
@@ -305,20 +312,6 @@ export default {
         const path = new URL(env.API_URL || DEFAULT_API_URL).pathname;
         return json(h, { httpStatus: r.status, path, day, count: list.length, first: list.slice(0, 3),
           raw: r.text.slice(0, 1500) });
-      }
-
-      // 알림 기록 보기: /log  또는 /log?day=20261220
-      if (url.pathname === '/log') {
-        const day = (url.searchParams.get('day') || '').replace(/-/g, '');
-        const days = /^\d{8}$/.test(day) ? [day] : [...Array(7)].map((_, i) => utcToKst(Date.now() - i * 864e5).ymd);
-        const out = {};
-        for (const d of days) { const l = await env.SHOWUP_KV.get(`log:${d}`, 'json'); if (l) out[d] = l; }
-        const devices = [];
-        for (const k of (await env.SHOWUP_KV.list({ prefix: 'sub:' })).keys) {
-          const r = await env.SHOWUP_KV.get(k.name, 'json');
-          devices.push({ device: k.name.slice(4, 10), flights: (r?.flights || []).map(f => `${f.no} ${f.std.slice(5).replace('T', ' ')}${f.sent ? ` (알림 ${f.gate || '-'})` : ''}`) });
-        }
-        return json(h, { now: utcToKst(Date.now()), devices, log: out });
       }
 
       if (url.pathname === '/') return json(h, { ok: true, service: 'showup gate push' });
