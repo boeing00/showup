@@ -120,10 +120,20 @@ async function callApi(env, flightNo, ymd) {
   u.searchParams.set('numOfRows', '50');
   u.searchParams.set('pageNo', '1');
   u.searchParams.set('flight_id', flightNo);
-  const res = await fetch(u, { headers: { Accept: 'application/json' } });
-  const text = await res.text();
-  let data = null; try { data = JSON.parse(text); } catch {}
-  return { status: res.status, data, text };
+  // data.go.kr sometimes doesn't answer Cloudflare (522 after ~20 s): give up after 8 s and try again, up to 3 times
+  let last = { status: 0, data: null, text: '' };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(u, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+      const text = await res.text();
+      let data = null; try { data = JSON.parse(text); } catch {}
+      last = { status: res.status, data, text, attempt };
+      if (res.status === 200 && data) return last;
+      if (res.status < 500 && res.status !== 429) return last;   // a real answer (bad key etc.): no point retrying
+    } catch (e) { last = { status: 0, data: null, text: `fetch failed: ${e?.name || ''} ${e?.message || e}`, attempt }; }
+    if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+  }
+  return last;
 }
 
 // returns { found, gate, terminal, status, estimated } for the flight leaving at stdUtc
