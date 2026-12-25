@@ -110,7 +110,7 @@ function items(data) {
 const pick = (o, re) => { for (const k of Object.keys(o)) if (re.test(k)) return o[k]; return undefined; };
 
 // 인천국제공항공사_여객기 운항 현황 상세 조회 서비스 (출발편). ymd = 출발 예정일 YYYYMMDD (KST)
-async function callApi(env, flightNo, ymd) {
+async function callApi(env, flightNo, ymd, tries = 3) {
   const u = new URL(env.API_URL || DEFAULT_API_URL);
   if (ymd) { u.searchParams.set('searchday', ymd); u.searchParams.set('from_time', '0000'); u.searchParams.set('to_time', '2400'); }
   u.searchParams.set('inqtimechcd', 'S');   // 예정시간 기준
@@ -122,7 +122,7 @@ async function callApi(env, flightNo, ymd) {
   u.searchParams.set('flight_id', flightNo);
   // data.go.kr sometimes doesn't answer Cloudflare (522 after ~20 s): give up after 8 s and try again, up to 3 times
   let last = { status: 0, data: null, text: '' };
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= tries; attempt++) {
     try {
       const res = await fetch(u, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
       const text = await res.text();
@@ -131,7 +131,7 @@ async function callApi(env, flightNo, ymd) {
       if (res.status === 200 && data) return last;
       if (res.status < 500 && res.status !== 429) return last;   // a real answer (bad key etc.): no point retrying
     } catch (e) { last = { status: 0, data: null, text: `fetch failed: ${e?.name || ''} ${e?.message || e}`, attempt }; }
-    if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+    if (attempt < tries) await new Promise(r => setTimeout(r, 1500));
   }
   return last;
 }
@@ -162,6 +162,22 @@ async function lookupFlight(env, flightNo, stdUtc, cache) {
   };
 }
 
+// Gates the same flight used on the last 3 days (the API keeps D-3), newest first: ['12/26 250', ...]. Never throws.
+async function recentGates(env, flightNo, stdUtc) {
+  const norm = x => String(x || '').toUpperCase().replace(/\s/g, '');
+  const days = [1, 2, 3].map(n => utcToKst(stdUtc - n * 864e5).ymd);
+  const got = await Promise.all(days.map(async ymd => {
+    try {
+      const r = await callApi(env, flightNo, ymd, 1);
+      const f = items(r.data).find(x => norm(pick(x, /^flight_?id$/i)) === norm(flightNo)
+        && String(pick(x, /^schedule_?date_?time$/i) || '').startsWith(ymd));
+      const g = f ? String(pick(f, /^gate_?number$/i) ?? '').trim() : '';
+      return g ? `${ymd.slice(4, 6)}/${ymd.slice(6)} ${g}` : '';
+    } catch { return ''; }
+  }));
+  return got.filter(Boolean);
+}
+
 // ------------------------------------------------------------------ event log (KV log:YYYY-MM-DD, kept 14 days; view only in the Cloudflare dashboard: KV > showup)
 async function logEvent(env, ev) {
   const t = utcToKst(Date.now()), rec = { at: `${t.ymd.slice(4, 6)}/${t.ymd.slice(6)} ${t.hm}`, ...ev };
@@ -182,11 +198,12 @@ function message(fl, info, kind) {
   const term = info.terminal ? ` (${info.terminal})` : '';
   if (/결항|CANCEL/i.test(info.status)) return { title: `${route} 결항 표시`, body: `인천공항 운항정보에 '${info.status}'로 나옵니다. STD ${std}` };
   if (info.gate) {
-    const title = kind === 'change' ? `${route} 게이트 변경 → ${info.gate}${term}`
+    const title = kind === 'change' ? `${route} 게이트 변경 ${fl.gate} → ${info.gate}${term}`
       : kind === 'assigned' ? `${route} 게이트 배정 ${info.gate}${term}` : `${route} 게이트 ${info.gate}${term}`;
     return { title, body: `STD ${std}${delay}${info.status ? ' · ' + info.status : ''}` };
   }
-  return { title: `${route} 게이트 미배정`, body: `STD ${std}${delay} · 아직 게이트가 정해지지 않았습니다. 배정되면 다시 알려드립니다.` };
+  const recent = info.recent?.length ? `\n최근 게이트(참고): ${info.recent.join(' · ')}` : '';
+  return { title: `${route} 게이트 미배정`, body: `STD ${std}${delay} · 배정되면 다시 알려드립니다.${recent}` };
 }
 
 // ------------------------------------------------------------------ scheduled job
@@ -219,6 +236,7 @@ async function runCron(env) {
         const kind = !fl.sent ? 'first' : (info.gate && info.gate !== fl.gate) ? (fl.gate ? 'change' : 'assigned') : null;
         const cancelled = /결항|CANCEL/i.test(info.status);
         if (kind || (cancelled && !fl.cancelled)) {
+          if (!info.gate && !cancelled) info.recent = await recentGates(env, fl.no, std);
           const st = await sendPush(env, rec.sub, { ...message(fl, info, kind), tag: fl.key }).catch(e => `error ${e?.message || e}`);
           await logEvent(env, { flight: fl.no, std: fl.std, event: cancelled ? 'cancelled' : kind, gate: info.gate, push: st, device: name.slice(4, 10) });
           if (st === 404 || st === 410) gone = true;
@@ -291,6 +309,7 @@ export default {
           if (!(await env.SHOWUP_KV.get('sub:' + await sha(sub.endpoint)))) return json(h, { error: '등록된 휴대폰이 아닙니다' }, 403);
           const info = await lookupFlight(env, flight.no, kstToUtc(flight.std), new Map());
           if (!info.found) return json(h, { error: info.error || '편을 찾지 못했습니다' }, 502);
+          if (!info.gate) info.recent = await recentGates(env, flight.no, kstToUtc(flight.std));
           msg = message(flight, info, 'first'); msg.title = '[테스트] ' + msg.title;
         }
         const st = await sendPush(env, sub, { ...msg, tag: 'test' });
