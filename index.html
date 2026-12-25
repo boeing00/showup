@@ -299,7 +299,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 </div></div>
 <div class="gp-back" id="gatePanel" hidden><div class="gp" role="dialog" aria-modal="true" aria-labelledby="gpTitle">
   <h3 id="gpTitle">🔔 게이트 알림</h3>
-  <div>인천 출발 편마다 <b>STD 2시간 30분 전</b>에 인천공항 운항정보에서 출발 게이트를 조회해 이 휴대폰으로 알려 드립니다. 게이트가 배정되거나 바뀌면 STD 30분 전까지 다시 알려 드립니다.</div>
+  <div>인천 출발 편마다 <b>STD 3시간 30분 전</b>에 인천공항 운항정보에서 출발 게이트를 조회해 이 휴대폰으로 알려 드립니다. 게이트가 배정되거나 바뀌면 STD 30분 전까지 다시 알려 드립니다.</div>
   <h4>알림 서버로 보내는 정보</h4>
   <ul>
     <li>앞으로 남은 <b>인천 출발 편의 편명·출발 날짜·STD·도착 공항</b> <span id="gpCount"></span></li>
@@ -325,7 +325,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 </div></div>
 <div class="gp-back" id="newsPanel" hidden><div class="gp" role="dialog" aria-modal="true" aria-labelledby="newsTitle">
   <h3 id="newsTitle">🆕 새 기능: 🔔 게이트 알림</h3>
-  <div>인천 출발 편마다 <b>STD 2시간 30분 전</b>에 출발 게이트를 휴대폰 알림으로 알려 드립니다. 게이트가 배정되거나 바뀌면 STD 30분 전까지 다시 알려 드립니다.</div>
+  <div>인천 출발 편마다 <b>STD 3시간 30분 전</b>에 출발 게이트를 휴대폰 알림으로 알려 드립니다. 게이트가 배정되거나 바뀌면 STD 30분 전까지 다시 알려 드립니다.</div>
   <h4>사용 방법</h4>
   <ul>
     <li>로스터를 올린 뒤 아래쪽 <b>[🔔 게이트 알림]</b> → 안내 확인 → <b>[동의하고 알림 켜기]</b></li>
@@ -1199,7 +1199,7 @@ $('gpOk').onclick = e => busy(e.currentTarget, async () => {
   closeGate();
   if (first) await api('/testpush', { subscription: sub.toJSON() }).catch(() => {});
   const nx = r.next ? `${+r.next.slice(5, 7)}/${+r.next.slice(8, 10)} ${r.next.slice(11)}` : '';
-  msg(`게이트 알림 등록: 인천 출발 ${flights.length}편. 각 편 STD 2시간 30분 전에 출발 게이트를 알려 드리고, 그 뒤 게이트가 배정·변경되면 STD 30분 전까지 다시 알려 드립니다.${nx ? ` 다음 출발 STD ${nx}.` : ''}${first ? ' 방금 테스트 알림을 보냈습니다.' : ''}`, 'info');
+  msg(`게이트 알림 등록: 인천 출발 ${flights.length}편. 각 편 STD 3시간 30분 전에 출발 게이트를 알려 드리고, 그 뒤 게이트가 배정·변경되면 STD 30분 전까지 다시 알려 드립니다.${nx ? ` 다음 출발 STD ${nx}.` : ''}${first ? ' 방금 테스트 알림을 보냈습니다.' : ''}`, 'info');
 });
 
 // one-time "what's new" notice

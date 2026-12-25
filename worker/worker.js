@@ -2,7 +2,7 @@
 //
 // 하는 일
 //   - 웹앱이 등록한 ICN 출발 편을 보관한다 (KV).
-//   - 5분마다(cron) STD − 2:30이 된 편의 출발 게이트를 인천공항 API로 조회해 휴대폰에 Web Push를 보낸다.
+//   - 5분마다(cron) STD − 3:30이 된 편의 출발 게이트를 인천공항 API로 조회해 휴대폰에 Web Push를 보낸다.
 //   - 그 뒤 STD − 0:30까지 10분마다 다시 확인해, 게이트가 새로 배정되거나 바뀌면 한 번 더 보낸다.
 //
 // 필요한 설정 (Cloudflare 대시보드 > Worker > Settings)
@@ -16,7 +16,7 @@
 // VAPID 키는 처음 호출될 때 서버가 스스로 만들어 KV에 저장한다 (설정할 것 없음).
 
 const DEFAULT_API_URL = 'https://apis.data.go.kr/B551177/StatusOfPassengerFlightsDeOdp/getPassengerDeparturesDeOdp';
-const LEAD_MIN = 150;          // 첫 알림: STD − 2:30
+const LEAD_MIN = 210;          // 첫 알림: STD − 3:30
 const FOLLOW_UNTIL_MIN = 30;   // 게이트 변경 확인: STD − 0:30까지
 const RECHECK_MIN = 10;        // 변경 확인 간격
 const KEEP_AFTER_MIN = 60;     // STD 지난 뒤 이 시간이 지나면 기록 삭제
