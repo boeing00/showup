@@ -54,6 +54,14 @@ Cloudflare에 로그인 → Storage & databases → Workers KV → `showup` → 
   `push`가 201이면 구글·애플 푸시 서버가 받은 것이고, 오류면 5분 뒤 다시 보냅니다.
 - 기록은 14일 뒤 자동 삭제됩니다.
 
+## 사용 현황
+
+`https://showup-gate.<계정이름>.workers.dev/stats` 에서 합계 숫자만 볼 수 있습니다. 한 시간마다 갱신됩니다.
+
+- `devices`: 그 달에 앱을 연 기기(브라우저) 수. `installed`: 그중 홈 화면에 설치한 앱으로 연 기기 수.
+- `days`: 날짜별 사용 기기 수. `gateAlerts`: 지금 게이트 알림이 등록된 기기 수.
+- 기기마다 무작위 번호 하나만 저장하고 IP, 이름, 스케줄은 저장하지 않습니다.
+
 ## 다른 API를 신청했다면
 
 Worker Settings → Variables에 `API_URL`(일반 텍스트)을 추가하고, 신청한 API의 출발편 조회 주소를 넣습니다.

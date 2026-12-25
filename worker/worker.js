@@ -254,6 +254,38 @@ async function runCron(env) {
   } while (cursor);
 }
 
+// ------------------------------------------------------------------ anonymous usage count
+// One KV entry per device and month: use:YYYYMM:<random id>, metadata { m: bitmask of days used, a: 1 if opened as an installed app }.
+// No IP, name or schedule is stored. The hourly summary in 'stats' holds totals only.
+const PING_CAP = 300;            // new pings a day per server instance, so a flood can't use up the KV write quota
+let pingDay = '', pingCount = 0;
+async function recordPing(env, id, app) {
+  const ymd = utcToKst(Date.now()).ymd, bit = 2 ** (+ymd.slice(6) - 1), key = `use:${ymd.slice(0, 6)}:${id}`;
+  const { metadata: old } = await env.SHOWUP_KV.getWithMetadata(key);
+  const m = old?.m || 0, a = old?.a || (app ? 1 : 0);
+  const had = Math.floor(m / bit) % 2 === 1;
+  if (had && a === (old?.a || 0)) return;
+  if (pingDay !== ymd) { pingDay = ymd; pingCount = 0; }
+  if (++pingCount > PING_CAP) return;
+  await env.SHOWUP_KV.put(key, '1', { metadata: { m: had ? m : m + bit, a }, expirationTtl: 400 * 86400 });
+}
+async function listAll(env, prefix) {
+  const out = []; let cursor;
+  do { const r = await env.SHOWUP_KV.list({ prefix, cursor }); out.push(...r.keys); cursor = r.list_complete ? null : r.cursor; } while (cursor);
+  return out;
+}
+async function updateStats(env) {
+  const t = utcToKst(Date.now()), month = t.ymd.slice(0, 6), days = {};
+  const keys = await listAll(env, `use:${month}:`);
+  for (const { metadata: x } of keys) for (let d = 1; d <= 31; d++)
+    if (Math.floor((x?.m || 0) / 2 ** (d - 1)) % 2 === 1) days[p2(d)] = (days[p2(d)] || 0) + 1;
+  const st = (await env.SHOWUP_KV.get('stats', 'json')) || { months: {} };
+  st.updated = `${t.ymd.slice(4, 6)}/${t.ymd.slice(6)} ${t.hm}`;
+  st.months[month] = { devices: keys.length, installed: keys.filter(k => k.metadata?.a).length, days };
+  st.gateAlerts = (await listAll(env, 'sub:')).length;
+  await env.SHOWUP_KV.put('stats', JSON.stringify(st));
+}
+
 // ------------------------------------------------------------------ HTTP
 const FLT = /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/, STD = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/;
 
@@ -333,6 +365,15 @@ export default {
           raw: r.text.slice(0, 1500) });
       }
 
+      if (url.pathname === '/ping' && req.method === 'POST') {
+        const { id, app } = await req.json();
+        if (req.headers.get('Origin') !== h['Access-Control-Allow-Origin'] || !/^[0-9a-f-]{36}$/.test(id || '')) return json(h, { error: 'bad request' }, 400);
+        await recordPing(env, id, app === true);
+        return json(h, { ok: true });
+      }
+      // 사용 현황 (합계 숫자만, 한 시간마다 갱신)
+      if (url.pathname === '/stats') return json(h, (await env.SHOWUP_KV.get('stats', 'json')) || { months: {} });
+
       if (url.pathname === '/') return json(h, { ok: true, service: 'showup gate push' });
       return json(h, { error: 'not found' }, 404);
     } catch (e) {
@@ -341,5 +382,6 @@ export default {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runCron(env).catch(e => logEvent(env, { event: 'cron-error', detail: String(e?.stack || e).slice(0, 300) })));
+    if (new Date(event?.scheduledTime || Date.now()).getUTCMinutes() < 5) ctx.waitUntil(updateStats(env).catch(e => console.log('stats failed', String(e))));
   },
 };

@@ -221,7 +221,7 @@ details.cfg summary { cursor:pointer; color:var(--navy); font-weight:600; }
 <div class="app">
   <div class="top">
     <h1>Show Up 스케줄</h1>
-    <p>로스터 PDF나 스케줄 캡처를 올리면 Show Up을 계산해 월간 스케줄로 정리합니다. 파일은 이 기기 밖으로 나가지 않습니다. (게이트 알림을 켜면 인천 출발 편의 편명·출발시각·도착 공항만 알림 서버로 보냅니다. 켜기 전에 안내가 나옵니다.)</p>
+    <p>로스터 PDF나 스케줄 캡처를 올리면 Show Up을 계산해 월간 스케줄로 정리합니다. 파일은 이 기기 밖으로 나가지 않습니다. (게이트 알림을 켜면 인천 출발 편의 편명·출발시각·도착 공항만 알림 서버로 보냅니다. 켜기 전에 안내가 나옵니다.) 사용 기기 수를 세려고 하루 한 번 무작위 번호와 앱 설치 여부만 서버로 보냅니다. 이름이나 스케줄은 포함되지 않습니다.</p>
   </div>
   <div class="caution" role="note">
     <b>⚠ 객실승무원 주의</b>
@@ -1201,6 +1201,18 @@ $('gpOk').onclick = e => busy(e.currentTarget, async () => {
   const nx = r.next ? `${+r.next.slice(5, 7)}/${+r.next.slice(8, 10)} ${r.next.slice(11)}` : '';
   msg(`게이트 알림 등록: 인천 출발 ${flights.length}편. 각 편 STD 3시간 30분 전에 출발 게이트를 알려 드리고, 그 뒤 게이트가 배정·변경되면 STD 30분 전까지 다시 알려 드립니다.${nx ? ` 다음 출발 STD ${nx}.` : ''}${first ? ' 방금 테스트 알림을 보냈습니다.' : ''}`, 'info');
 });
+
+// anonymous usage count: once a day, a random per-device number and whether the installed app is used. Nothing else.
+if (PUSH_SERVER && location.hostname === 'boeing00.github.io' && !navigator.globalPrivacyControl) {
+  try {
+    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10) + (standalone ? '-app' : '');
+    if (localStorage.getItem('showup-ping-day') !== day) {
+      let id = localStorage.getItem('showup-ping-id');
+      if (!id) { id = crypto.randomUUID(); localStorage.setItem('showup-ping-id', id); }
+      api('/ping', { id, app: standalone }).then(() => localStorage.setItem('showup-ping-day', day)).catch(() => {});
+    }
+  } catch {}
+}
 
 // one-time "what's new" notice
 {
